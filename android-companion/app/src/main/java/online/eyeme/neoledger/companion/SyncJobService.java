@@ -14,6 +14,12 @@ public final class SyncJobService extends JobService {
     @Override public boolean onStartJob(JobParameters params) {
         executor.execute(() -> {
             PendingEventStore queue = new PendingEventStore(this);
+            SettingsStore settings = new SettingsStore(this);
+            if (settings.requiresEndpointReconfigure()) {
+                sendBroadcast(new Intent(SettingsStore.ACTION_STATUS).setPackage(getPackageName()));
+                jobFinished(params, false);
+                return;
+            }
             List<PendingEventStore.Event> events = queue.ready(20);
             boolean retry = false;
             for (PendingEventStore.Event event : events) {

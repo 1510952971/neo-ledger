@@ -6,6 +6,7 @@ import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.util.UUID;
@@ -20,6 +21,8 @@ final class SettingsStore {
     private static final String PREFS = "neo_companion";
     private static final String KEY_ALIAS = "neo_ledger_companion_token";
     private static final String TOKEN = "token_encrypted";
+    private static final String ENDPOINT_MIGRATION_REQUIRED = "endpoint_migration_required";
+    private static final String OCI_HOST = "ledger.985251.xyz";
 
     static final class TestEvent {
         final String id;
@@ -31,15 +34,26 @@ final class SettingsStore {
         }
     }
 
+    private final Context context;
     private final SharedPreferences preferences;
 
     SettingsStore(Context context) {
-        preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        this.context = context.getApplicationContext();
+        preferences = this.context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
     void save(String endpoint, String token, int ledgerId, boolean wechat, boolean alipay,
               boolean marketApps, String extraPackages) throws Exception {
         EndpointNormalizer.validateBaseUrl(endpoint);
+        if (isOciEndpoint(endpoint)) {
+            throw new IllegalArgumentException("自动记账目标已切换为 NAS，请使用 NAS 地址和新生成的连接密钥");
+        }
+        if (requiresEndpointReconfigure() && token.trim().equals(token())) {
+            throw new IllegalArgumentException("旧 OCI 自动记账密钥不能用于 NAS；请在 NAS 重新生成连接密钥");
+        }
+        // Archive the old endpoint's pending events and deduplication state
+        // before enabling delivery to another server.
+        new PendingEventStore(context).ensureInitialized();
         preferences.edit()
                 .putString("endpoint", EndpointNormalizer.transactionEndpoint(endpoint))
                 .putString(TOKEN, encrypt(token.trim()))
@@ -48,6 +62,7 @@ final class SettingsStore {
                 .putBoolean("alipay", alipay)
                 .putBoolean("market_apps", marketApps)
                 .putString("extra_packages", extraPackages.trim())
+                .putBoolean(ENDPOINT_MIGRATION_REQUIRED, false)
                 .apply();
     }
 
@@ -64,7 +79,15 @@ final class SettingsStore {
     boolean alipayEnabled() { return preferences.getBoolean("alipay", true); }
     boolean marketAppsEnabled() { return preferences.getBoolean("market_apps", true); }
     String extraPackages() { return preferences.getString("extra_packages", ""); }
-    boolean configured() { return !endpoint().isEmpty() && !token().isEmpty(); }
+    boolean configured() {
+        return !requiresEndpointReconfigure() && !endpoint().isEmpty() && !token().isEmpty();
+    }
+    boolean requiresEndpointReconfigure() {
+        if (preferences.getBoolean(ENDPOINT_MIGRATION_REQUIRED, false)) return true;
+        if (!isOciEndpoint(endpoint())) return false;
+        preferences.edit().putBoolean(ENDPOINT_MIGRATION_REQUIRED, true).apply();
+        return true;
+    }
     String lastStatus() { return preferences.getString("last_status", "尚未发送通知"); }
     String lastCaptured() { return preferences.getString("last_captured", "尚未捕获支付通知"); }
     long listenerConnectedAt() { return preferences.getLong("listener_connected_at", 0); }
@@ -146,6 +169,15 @@ final class SettingsStore {
             return value.isEmpty() ? "" : decrypt(value);
         } catch (Exception ignored) {
             return "";
+        }
+    }
+
+    private boolean isOciEndpoint(String value) {
+        try {
+            URI uri = new URI(EndpointNormalizer.baseUrl(value));
+            return OCI_HOST.equalsIgnoreCase(uri.getHost());
+        } catch (Exception ignored) {
+            return false;
         }
     }
 

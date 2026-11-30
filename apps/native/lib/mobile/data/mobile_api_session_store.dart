@@ -28,6 +28,9 @@ class MobileApiSessionStore {
   static const cookieOriginStorageKey = 'neo_ledger_session_cookie_origin';
   static const baseUrlStorageKey = 'neo_ledger_base_url';
   static const autoLogSecretStorageKey = 'neo_ledger_auto_log_secret';
+  static const autoLogSecretOriginStorageKey =
+      'neo_ledger_auto_log_secret_origin';
+  static const ociBaseUrl = 'https://ledger.985251.xyz';
 
   final MobileSessionRead read;
   final MobileSessionWrite write;
@@ -36,25 +39,40 @@ class MobileApiSessionStore {
   String _baseUrl = defaultBaseUrl;
   String? _cookie;
   String _autoLogSecret = '';
+  String _autoLogSecretOrigin = '';
+  bool _migratedFromOci = false;
 
   String get baseUrl => _baseUrl;
   String get origin => _originOf(_baseUrl);
   String? get cookie => _cookie;
   bool get hasSession => _cookie != null && _cookie!.isNotEmpty;
-  String get autoLogSecret => _autoLogSecret;
+  String get autoLogSecret =>
+      _autoLogSecretOrigin == origin ? _autoLogSecret : '';
+  bool get migratedFromOci => _migratedFromOci;
 
   Future<void> load() async {
     _cookie = await read(cookieStorageKey);
     final storedBaseUrl = await read(baseUrlStorageKey);
-    // v1.3.3 used localhost as the implicit value. Migrate that value so an
-    // upgraded production app does not try to connect to the phone itself.
-    final shouldUseDefault =
-        storedBaseUrl == null ||
-        storedBaseUrl.isEmpty ||
-        storedBaseUrl == 'http://localhost:3000' ||
-        storedBaseUrl == NeoLedgerEndpoints.legacyBaseUrl;
+    String? normalizedStoredUrl;
     try {
-      _baseUrl = _normalizeBaseUrl(shouldUseDefault ? defaultBaseUrl : storedBaseUrl);
+      if (storedBaseUrl != null && storedBaseUrl.isNotEmpty) {
+        normalizedStoredUrl = _normalizeBaseUrl(storedBaseUrl);
+      }
+    } on FormatException {
+      normalizedStoredUrl = null;
+    }
+    // Only the retired public service moves to the NAS on upgrade.
+    // Explicit self-hosted endpoints retain their configured path.
+    _migratedFromOci = normalizedStoredUrl == ociBaseUrl &&
+        defaultBaseUrl == 'https://ledger-nas.985251.xyz';
+    final shouldUseDefault = normalizedStoredUrl == null ||
+        normalizedStoredUrl == NeoLedgerEndpoints.legacyBaseUrl ||
+        normalizedStoredUrl == 'http://localhost:3000' ||
+        _migratedFromOci;
+    try {
+      _baseUrl = _normalizeBaseUrl(
+        shouldUseDefault ? defaultBaseUrl : normalizedStoredUrl,
+      );
     } on FormatException {
       _baseUrl = defaultBaseUrl;
     }
@@ -65,10 +83,21 @@ class MobileApiSessionStore {
         (cookieOrigin == null || cookieOrigin != _originOf(_baseUrl))) {
       await logout();
     }
+    _autoLogSecret = await read(autoLogSecretStorageKey) ?? '';
+    _autoLogSecretOrigin =
+        await read(autoLogSecretOriginStorageKey) ?? '';
+    if (_autoLogSecret.isNotEmpty && _autoLogSecretOrigin.isEmpty) {
+      // Older releases stored this bearer token without its server. Recover
+      // its binding from the saved URL when possible; never assume it belongs
+      // to a different server after the default endpoint changes.
+      _autoLogSecretOrigin = normalizedStoredUrl == null
+          ? 'unbound'
+          : _originOf(normalizedStoredUrl);
+      await write(autoLogSecretOriginStorageKey, _autoLogSecretOrigin);
+    }
     if (storedBaseUrl != _baseUrl) {
       await write(baseUrlStorageKey, _baseUrl);
     }
-    _autoLogSecret = await read(autoLogSecretStorageKey) ?? '';
   }
 
   Future<void> setBaseUrl(String value) async {
@@ -107,9 +136,13 @@ class MobileApiSessionStore {
   Future<void> setAutoLogSecret(String value) async {
     _autoLogSecret = value.trim();
     if (_autoLogSecret.isEmpty) {
+      _autoLogSecretOrigin = '';
       await delete(autoLogSecretStorageKey);
+      await delete(autoLogSecretOriginStorageKey);
     } else {
+      _autoLogSecretOrigin = origin;
       await write(autoLogSecretStorageKey, _autoLogSecret);
+      await write(autoLogSecretOriginStorageKey, _autoLogSecretOrigin);
     }
   }
 

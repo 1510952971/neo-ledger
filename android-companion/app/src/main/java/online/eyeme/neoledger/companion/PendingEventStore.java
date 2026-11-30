@@ -10,7 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class PendingEventStore extends SQLiteOpenHelper {
-    private static final int DATABASE_VERSION = 2;
+    private static final int DATABASE_VERSION = 3;
     private static final long SEEN_RETENTION_MILLIS = 7L * 24 * 60 * 60 * 1000;
     private static final long SCREEN_SESSION_DEDUP_MILLIS = 45_000L;
     private static final int MAX_SEEN_EVENTS = 500;
@@ -38,13 +38,30 @@ final class PendingEventStore extends SQLiteOpenHelper {
     }
 
     @Override public void onCreate(SQLiteDatabase db) {
-        db.execSQL("CREATE TABLE pending_events(id TEXT PRIMARY KEY,text TEXT NOT NULL,source TEXT NOT NULL,occurred_at TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,next_attempt INTEGER NOT NULL DEFAULT 0,last_error TEXT NOT NULL DEFAULT '')");
+        createPendingTable(db, "pending_events");
+        createPendingTable(db, "legacy_pending_events");
         db.execSQL("CREATE TABLE seen_notifications(fingerprint TEXT PRIMARY KEY,seen_at INTEGER NOT NULL)");
+        db.execSQL("CREATE TABLE legacy_seen_notifications(fingerprint TEXT PRIMARY KEY,seen_at INTEGER NOT NULL)");
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
         if (oldVersion < 2)
             db.execSQL("CREATE TABLE IF NOT EXISTS seen_notifications(fingerprint TEXT PRIMARY KEY,seen_at INTEGER NOT NULL)");
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE pending_events RENAME TO legacy_pending_events");
+            db.execSQL("ALTER TABLE seen_notifications RENAME TO legacy_seen_notifications");
+            createPendingTable(db, "pending_events");
+            db.execSQL("CREATE TABLE seen_notifications(fingerprint TEXT PRIMARY KEY,seen_at INTEGER NOT NULL)");
+        }
+    }
+
+    private void createPendingTable(SQLiteDatabase db, String name) {
+        db.execSQL("CREATE TABLE " + name + "(id TEXT PRIMARY KEY,text TEXT NOT NULL,source TEXT NOT NULL,occurred_at TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,next_attempt INTEGER NOT NULL DEFAULT 0,last_error TEXT NOT NULL DEFAULT '')");
+    }
+
+    void ensureInitialized() {
+        SQLiteDatabase db = getWritableDatabase();
+        db.close();
     }
 
     /**
@@ -187,6 +204,13 @@ final class PendingEventStore extends SQLiteOpenHelper {
 
     int count() {
         try (Cursor cursor = getReadableDatabase().rawQuery("SELECT count(*) FROM pending_events", null)) {
+            return cursor.moveToFirst() ? cursor.getInt(0) : 0;
+        }
+    }
+
+    int legacyCount() {
+        try (Cursor cursor = getReadableDatabase().rawQuery(
+                "SELECT count(*) FROM legacy_pending_events", null)) {
             return cursor.moveToFirst() ? cursor.getInt(0) : 0;
         }
     }

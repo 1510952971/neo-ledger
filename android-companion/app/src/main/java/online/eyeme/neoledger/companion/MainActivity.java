@@ -270,8 +270,19 @@ public final class MainActivity extends Activity {
         }
         if (accessibilityDebugState != null) accessibilityDebugState.setText(store.accessibilitySummary());
         if (sendState != null) sendState.setText("发送状态：" + store.lastStatus());
-        int pending = new PendingEventStore(this).count();
-        if (queueState != null) queueState.setText("待发送：" + pending + " 条");
+        PendingEventStore queue = new PendingEventStore(this);
+        int pending = queue.count();
+        int legacyPending = queue.legacyCount();
+        if (queueState != null) {
+            String message = "待发送：" + pending + " 条";
+            if (legacyPending > 0) {
+                message += "\n旧 OCI 队列已保留 " + legacyPending + " 条，不会自动发送";
+            }
+            if (store.requiresEndpointReconfigure()) {
+                message += "\n请为 NAS 重新生成并保存自动记账密钥";
+            }
+            queueState.setText(message);
+        }
         if (deliveryState != null) deliveryState.setText(store.deliverySummary());
         updateRetryButton(pending);
         if (capturedState != null) capturedState.setText("最近捕获：" + store.lastCaptured());
@@ -279,6 +290,14 @@ public final class MainActivity extends Activity {
 
     private void updateRetryButton(int pending) {
         if (retryButton == null) return;
+        if (store.requiresEndpointReconfigure()) {
+            retryButton.setText("请先为 NAS 重新配置密钥");
+            retryButton.setEnabled(false);
+            retryButton.setTextColor(color("#657066"));
+            retryButton.setBackgroundTintList(ColorStateList.valueOf(color("#E3E2DC")));
+            return;
+        }
+        retryButton.setEnabled(true);
         if (pending > 0) {
             retryButton.setText("立即发送待处理账单（" + pending + " 条）");
             retryButton.setTextColor(color("#162017"));

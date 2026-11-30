@@ -57,6 +57,8 @@ final class HttpSender {
         SettingsStore store = new SettingsStore(context);
         HttpURLConnection connection = null;
         try {
+            if (store.requiresEndpointReconfigure())
+                return new Result(false, true, false, "旧 OCI 自动记账已暂停；请为 NAS 重新配置连接密钥");
             if (!store.configured()) return new Result(false, false, false, "请先保存服务器地址和密钥");
             // Validate again at send time so a configuration saved by an older
             // APK cannot send a token to a public HTTP endpoint after upgrade.

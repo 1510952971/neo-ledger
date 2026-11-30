@@ -42,12 +42,13 @@ class NeoLedgerApi {
   final MobileApiSessionStore _session;
   final MobileIdempotencyKeyStore _idempotencyKeys;
   final MobileApiTransport _transport;
-  // Native mobile builds talk to the same hosted account as the web client.
-  // A user can still override this through the persisted server setting.
+  // All native clients default to the NAS primary. A user can still override
+  // this through the persisted server setting.
 
   String get baseUrl => _session.baseUrl;
   bool get hasSession => _session.hasSession;
   String get autoLogSecret => _session.autoLogSecret;
+  bool get migratedFromOci => _session.migratedFromOci;
 
   Future<void> load() => _session.load();
 
@@ -501,33 +502,6 @@ class NeoLedgerApi {
     if (data is! Map<String, dynamic>) {
       throw const ApiException('二次验证操作响应格式无效');
     }
-    return data;
-  }
-
-  Future<Map<String, dynamic>> syncWebDav({
-    required String action,
-    required String url,
-    required String username,
-    required String password,
-    String? payload,
-  }) async {
-    final body = <String, dynamic>{
-      'action': action,
-      'url': url.trim(),
-      'username': username.trim(),
-      'password': password,
-    };
-    if (payload != null) body['payload'] = payload;
-    final data = await postJson('/api/webdav-sync', body);
-    if (data is! Map<String, dynamic>) {
-      throw const ApiException('WebDAV 响应格式无效');
-    }
-    return data;
-  }
-
-  Future<Map<String, dynamic>> fetchP2pStatus() async {
-    final data = await getJson('/api/p2p/discovery');
-    if (data is! Map<String, dynamic>) throw const ApiException('P2P 状态响应格式无效');
     return data;
   }
 

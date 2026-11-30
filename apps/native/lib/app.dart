@@ -18,7 +18,6 @@ import 'features/accounts/account_transfer_editor.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'models.dart';
 import 'mobile/data/mobile_core_snapshot_store.dart';
-import 'mobile/data/mobile_api_session_store.dart';
 import 'mobile/data/mobile_offline_queue_store.dart';
 import 'mobile/data/mobile_local_cache_store.dart';
 import 'mobile/core/mobile_design.dart';
@@ -37,7 +36,7 @@ const _brand = Color(0xffa5ff4f);
 const _surface = Color(0xff101116);
 const _surfaceAlt = Color(0xff1b1b23);
 const _muted = Color(0xffa4a8a1);
-const _nativeVersion = '1.5.3';
+const _nativeVersion = '1.5.4';
 const _shortcutChannel = MethodChannel('online.eyeme.neo_ledger/shortcuts');
 const _assetTypes = [
   '房产',
@@ -274,7 +273,6 @@ class LedgerController extends ChangeNotifier {
   List<AchievementBadge> achievements = const [];
   Preferences preferences = const Preferences();
   AiReply? lastAiReply;
-  Map<String, dynamic> p2pStatus = const {};
   ExchangeRateSnapshot? exchangeRates;
   List<AutomationRule> automationRules = const [];
   QuickSyncStatus? quickSyncStatus;
@@ -563,12 +561,6 @@ class LedgerController extends ChangeNotifier {
       AchievementBadge(ledgerId: 1, code: 'income_scout', unlockedAt: ''),
     ];
     lastAiReply = null;
-    p2pStatus = const {
-      'service': 'Neo Ledger P2P',
-      'protocol': 'neo-ledger-p2p/2',
-      'transport': 'WebRTC DataChannel',
-      'peers': 0,
-    };
     exchangeRates = const ExchangeRateSnapshot(
       base: 'CNY',
       rates: {'CNY': 1, 'USD': 7.2, 'HKD': 0.92, 'EUR': 7.8},
@@ -1409,40 +1401,6 @@ class LedgerController extends ChangeNotifier {
     return reply;
   }
 
-  Future<String?> syncWebDav({
-    required String action,
-    required String url,
-    required String username,
-    required String password,
-  }) async {
-    final normalizedUrl = url.trim();
-    if (action != 'upload' && action != 'download') {
-      throw const ApiException('WebDAV 操作无效');
-    }
-    if (!normalizedUrl.startsWith('https://')) {
-      throw const ApiException('WebDAV 地址必须使用 HTTPS');
-    }
-    final payload = action == 'upload' ? await exportBackup() : null;
-    late final Map<String, dynamic> result;
-    if (demoMode) {
-      result = <String, dynamic>{
-        'ok': true,
-        'syncedAt': DateTime.now().toIso8601String(),
-      };
-      if (payload != null) result['payload'] = payload;
-    } else {
-      result = await api.syncWebDav(
-        action: action,
-        url: normalizedUrl,
-        username: username,
-        password: password,
-        payload: payload,
-      );
-    }
-    final downloaded = result['payload'];
-    return downloaded is String ? downloaded : null;
-  }
-
   Future<String> exportBackup() {
     if (!demoMode) return api.exportBackup();
     return Future.value(
@@ -1928,7 +1886,6 @@ class LedgerController extends ChangeNotifier {
     incomeCategories = const [];
     preferences = const Preferences();
     lastAiReply = null;
-    p2pStatus = const {};
     exchangeRates = null;
     automationRules = const [];
     quickSyncStatus = null;
@@ -1966,7 +1923,6 @@ class LedgerController extends ChangeNotifier {
       _optional(() => api.fetchCategories(ledgerId, income: false)),
       _optional(() => api.fetchCategories(ledgerId, income: true)),
       _optional(() => api.fetchPreferences()),
-      _optional(() => api.fetchP2pStatus()),
       _optional(() => api.fetchExchangeRates()),
       _optional(() => api.fetchAutomationRules(ledgerId)),
       _optional(() => api.fetchQuickSyncStatus()),
@@ -1977,8 +1933,8 @@ class LedgerController extends ChangeNotifier {
       _optional(() => api.fetchAchievements(ledgerId)),
     ]);
     if (values[0] is AnalysisSummary) analysis = values[0] as AnalysisSummary;
-    if (values[21] is AnalysisSummary) {
-      dailyAnalysis = values[21] as AnalysisSummary;
+    if (values[20] is AnalysisSummary) {
+      dailyAnalysis = values[20] as AnalysisSummary;
     }
     if (values[1] is List<CategoryBudget>) {
       budgets = values[1] as List<CategoryBudget>;
@@ -1986,11 +1942,11 @@ class LedgerController extends ChangeNotifier {
     if (values[2] is List<Subscription>) {
       subscriptions = values[2] as List<Subscription>;
     }
-    if (values[22] is List<RecurringTask>) {
-      recurringTasks = values[22] as List<RecurringTask>;
+    if (values[21] is List<RecurringTask>) {
+      recurringTasks = values[21] as List<RecurringTask>;
     }
-    if (values[23] is List<AchievementBadge>) {
-      achievements = values[23] as List<AchievementBadge>;
+    if (values[22] is List<AchievementBadge>) {
+      achievements = values[22] as List<AchievementBadge>;
     }
     if (values[3] is List<Installment>) {
       installments = values[3] as List<Installment>;
@@ -2028,23 +1984,20 @@ class LedgerController extends ChangeNotifier {
       incomeCategories = values[13] as List<Category>;
     }
     if (values[14] is Preferences) preferences = values[14] as Preferences;
-    if (values[15] is Map<String, dynamic>) {
-      p2pStatus = values[15] as Map<String, dynamic>;
+    if (values[15] is ExchangeRateSnapshot) {
+      exchangeRates = values[15] as ExchangeRateSnapshot;
     }
-    if (values[16] is ExchangeRateSnapshot) {
-      exchangeRates = values[16] as ExchangeRateSnapshot;
+    if (values[16] is List<AutomationRule>) {
+      automationRules = values[16] as List<AutomationRule>;
     }
-    if (values[17] is List<AutomationRule>) {
-      automationRules = values[17] as List<AutomationRule>;
+    if (values[17] is QuickSyncStatus) {
+      quickSyncStatus = values[17] as QuickSyncStatus;
     }
-    if (values[18] is QuickSyncStatus) {
-      quickSyncStatus = values[18] as QuickSyncStatus;
+    if (values[18] is List<SecuritySession>) {
+      securitySessions = values[18] as List<SecuritySession>;
     }
-    if (values[19] is List<SecuritySession>) {
-      securitySessions = values[19] as List<SecuritySession>;
-    }
-    if (values[20] is SecurityAuditPage) {
-      securityAudit = values[20] as SecurityAuditPage;
+    if (values[19] is SecurityAuditPage) {
+      securityAudit = values[19] as SecurityAuditPage;
     }
     await _persistCoreSnapshot();
   }
@@ -3206,12 +3159,6 @@ class LedgerController extends ChangeNotifier {
       if (aiJson is Map) {
         lastAiReply = AiReply.fromJson(Map<String, dynamic>.from(aiJson));
       }
-      if (decoded.containsKey('p2pStatus')) {
-        final value = decoded['p2pStatus'];
-        p2pStatus = value is Map
-            ? Map<String, dynamic>.from(value)
-            : const <String, dynamic>{};
-      }
       final exchangeRatesJson = decoded['exchangeRates'];
       if (exchangeRatesJson is Map) {
         exchangeRates = ExchangeRateSnapshot.fromJson(
@@ -3309,7 +3256,6 @@ class LedgerController extends ChangeNotifier {
           .toList(),
       'preferences': preferences.toJson(),
       'lastAiReply': lastAiReply?.toJson(),
-      'p2pStatus': p2pStatus,
       'exchangeRates': exchangeRates?.toJson(),
       'automationRules': automationRules.map((item) => item.toJson()).toList(),
       'quickSyncStatus': quickSyncStatus?.toJson(),
@@ -3353,7 +3299,7 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  final url = TextEditingController(text: MobileApiSessionStore.defaultBaseUrl);
+  late final url = TextEditingController(text: widget.controller.api.baseUrl);
   final username = TextEditingController();
   final inviteCode = TextEditingController();
   final email = TextEditingController();
@@ -3543,6 +3489,22 @@ class _LoginPageState extends State<LoginPage> {
                         fontSize: 16,
                       ),
                     ),
+                    if (widget.controller.api.migratedFromOci) ...[
+                      const SizedBox(height: 16),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context)
+                              .colorScheme
+                              .secondaryContainer,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Text(
+                          '此设备已切换到 NAS，请使用 NAS 账号重新登录。',
+                          style: TextStyle(height: 1.45),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 28),
                     TextField(
                       controller: url,
@@ -7502,6 +7464,10 @@ class _SettingsSheetState extends State<SettingsSheet> {
     final accessibilityEnabled =
         companionStatus['accessibilityEnabled'] == true;
     final pending = (companionStatus['pending'] as num?)?.toInt() ?? 0;
+    final legacyPending =
+        (companionStatus['legacyPending'] as num?)?.toInt() ?? 0;
+    final endpointMigrationRequired =
+        companionStatus['endpointMigrationRequired'] == true;
     final lastStatus = '${companionStatus['lastStatus'] ?? ''}'.trim();
     final lastCaptured = '${companionStatus['lastCaptured'] ?? ''}'.trim();
     final accessibilitySummary =
@@ -7606,6 +7572,17 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 prefixIcon: Icon(Icons.key_outlined),
               ),
             ),
+            if (endpointMigrationRequired) ...[
+              const SizedBox(height: 8),
+              Text(
+                '旧 OCI 自动记账已暂停。${legacyPending > 0 ? '旧服务有 $legacyPending 条待发送记录，已留在本机。' : ''}请在 NAS 主账本重新生成连接密钥后再保存；旧队列不会自动发往 NAS。',
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.error,
+                  fontSize: 12,
+                  height: 1.4,
+                ),
+              ),
+            ],
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
               title: const Text('微信支付通知'),
@@ -7658,6 +7635,11 @@ class _SettingsSheetState extends State<SettingsSheet> {
             if (companionLedgerId != null)
               _SettingRow(label: '自动记账账本', value: '$companionLedgerId'),
             _SettingRow(label: '待发送', value: '$pending 条'),
+            if (legacyPending > 0)
+              _SettingRow(
+                label: '旧服务保留队列',
+                value: '$legacyPending 条（暂停发送）',
+              ),
             if (deliverySummary.isNotEmpty)
               _SettingRow(label: '发送统计', value: deliverySummary),
             if (lastStatus.isNotEmpty && lastStatus != '尚未发送通知')
@@ -8136,21 +8118,12 @@ class _SettingsSheetState extends State<SettingsSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      '多端互通状态',
+                      '设备共用账本',
                       style: TextStyle(fontWeight: FontWeight.bold),
                     ),
-                    const SizedBox(height: 10),
-                    _SettingRow(
-                      label: 'P2P 协议',
-                      value: '${controller.p2pStatus['protocol'] ?? '未读取'}',
-                    ),
-                    _SettingRow(
-                      label: '当前节点',
-                      value: '${controller.p2pStatus['peers'] ?? 0} 个设备',
-                    ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 8),
                     Text(
-                      '原生端当前使用统一 API 做跨端账本同步；P2P/WebRTC 状态仅展示服务端发现能力，不能冒充已建立直连。',
+                      '手机和电脑要共用一本账，请登录同一服务器、同一账号并选择同一账本。NAS 与 OCI 是不同服务器；相同邮箱不会自动合并两边的数据。',
                       style: TextStyle(
                         color: Colors.grey.shade600,
                         fontSize: 12,
@@ -9742,21 +9715,6 @@ class _DataCenterSheetState extends State<DataCenterSheet> {
             ),
             const SizedBox(height: 12),
             Card(
-              child: ListTile(
-                leading: const Icon(Icons.cloud_sync_outlined),
-                title: const Text('WebDAV / NAS 备份同步'),
-                subtitle: const Text('使用 HTTPS 上传或下载加密备份；恢复前必须预检并确认'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => showModalBottomSheet<void>(
-                  context: context,
-                  isScrollControlled: true,
-                  useSafeArea: true,
-                  builder: (_) => WebDavSheet(controller: controller),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Column(
@@ -10485,290 +10443,6 @@ class _AiSheetState extends State<AiSheet> {
                       ),
                       const SizedBox(height: 8),
                       SelectableText(reply!.answer),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class WebDavSheet extends StatefulWidget {
-  const WebDavSheet({required this.controller, super.key});
-
-  final LedgerController controller;
-
-  @override
-  State<WebDavSheet> createState() => _WebDavSheetState();
-}
-
-class _WebDavSheetState extends State<WebDavSheet> {
-  late final TextEditingController url;
-  late final TextEditingController username;
-  late final TextEditingController password;
-  bool syncing = false;
-  String? status;
-  String? downloaded;
-  Map<String, dynamic>? restorePlan;
-
-  @override
-  void initState() {
-    super.initState();
-    url = TextEditingController();
-    username = TextEditingController();
-    password = TextEditingController();
-  }
-
-  @override
-  void dispose() {
-    url.dispose();
-    username.dispose();
-    password.dispose();
-    super.dispose();
-  }
-
-  Future<void> _sync(String action) async {
-    setState(() {
-      syncing = true;
-      status = null;
-      if (action == 'upload') downloaded = null;
-    });
-    try {
-      final payload = await widget.controller.syncWebDav(
-        action: action,
-        url: url.text,
-        username: username.text,
-        password: password.text,
-      );
-      if (!mounted) return;
-      setState(() {
-        downloaded = action == 'download' ? payload : null;
-        status = action == 'upload' ? '当前备份已上传' : '云端备份已下载，请先预检';
-        restorePlan = null;
-      });
-    } catch (error) {
-      if (mounted) setState(() => status = '操作失败：$error');
-    } finally {
-      if (mounted) setState(() => syncing = false);
-    }
-  }
-
-  Future<void> _copyDownloaded() async {
-    final raw = downloaded;
-    if (raw == null) return;
-    await Clipboard.setData(ClipboardData(text: raw));
-    if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('云端备份 JSON 已复制')));
-    }
-  }
-
-  Future<void> _saveDownloaded() async {
-    final raw = downloaded;
-    if (raw == null) return;
-    final stamp = DateTime.now()
-        .toIso8601String()
-        .replaceAll(RegExp(r'[^0-9]'), '')
-        .substring(0, 14);
-    final path = await FilePicker.saveFile(
-      fileName: 'neo-ledger-webdav-$stamp.json',
-      bytes: Uint8List.fromList(utf8.encode(raw)),
-      mimeType: 'application/json',
-    );
-    if (mounted && path != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('云端备份文件已保存')));
-    }
-  }
-
-  Future<void> _preflight() async {
-    final raw = downloaded;
-    if (raw == null || raw.trim().isEmpty) return;
-    if (widget.controller.demoMode) {
-      setState(() => status = '演示模式不能恢复真实账本');
-      return;
-    }
-    try {
-      final result = await widget.controller.restoreBackup(raw, dryRun: true);
-      final summary = result['summary'];
-      if (summary is! Map) throw const FormatException('预检响应缺少 summary');
-      if (mounted) {
-        setState(() {
-          restorePlan = Map<String, dynamic>.from(summary);
-          status = '预检通过，请确认恢复';
-        });
-      }
-    } catch (error) {
-      if (mounted) setState(() => status = '预检失败：$error');
-    }
-  }
-
-  Future<void> _restore() async {
-    final raw = downloaded;
-    final plan = restorePlan;
-    if (raw == null || plan == null) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('确认恢复云端备份？'),
-        content: const Text('恢复会覆盖当前账本的对应数据，请确认已保留当前备份。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('确认恢复'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-    setState(() => syncing = true);
-    try {
-      await widget.controller.restoreBackup(
-        raw,
-        dryRun: false,
-        expectedPlanChecksum: plan['planChecksum']?.toString(),
-      );
-      if (mounted) {
-        setState(() {
-          downloaded = null;
-          restorePlan = null;
-          status = '云端备份已恢复';
-        });
-      }
-    } catch (error) {
-      if (mounted) setState(() => status = '恢复失败：$error');
-    } finally {
-      if (mounted) setState(() => syncing = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final bottom = MediaQuery.viewInsetsOf(context).bottom;
-    final plan = restorePlan;
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(20, 8, 20, bottom + 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'WebDAV / NAS',
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '用于三端共享备份。服务端只接受 HTTPS；密码只在本次请求中使用，不写入 Neo Ledger。下载后的备份必须预检，通过后才能恢复。',
-              style: TextStyle(color: Colors.grey.shade500, height: 1.4),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: url,
-              keyboardType: TextInputType.url,
-              decoration: const InputDecoration(
-                labelText: 'WebDAV HTTPS 地址',
-                hintText: 'https://dav.example.com/neo-ledger',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: username,
-              decoration: const InputDecoration(
-                labelText: '用户名',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: password,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: '密码 / 应用专用密码',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: syncing ? null : () => _sync('upload'),
-                    icon: const Icon(Icons.cloud_upload_outlined),
-                    label: const Text('上传当前备份'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: syncing ? null : () => _sync('download'),
-                    icon: const Icon(Icons.cloud_download_outlined),
-                    label: const Text('下载云端备份'),
-                  ),
-                ),
-              ],
-            ),
-            if (status != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                status!,
-                style: TextStyle(color: Colors.greenAccent.shade100),
-              ),
-            ],
-            if (downloaded != null) ...[
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: _copyDownloaded,
-                icon: const Icon(Icons.copy_outlined),
-                label: const Text('复制下载的备份 JSON'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _saveDownloaded,
-                icon: const Icon(Icons.save_alt_outlined),
-                label: const Text('保存下载的备份文件'),
-              ),
-              OutlinedButton.icon(
-                onPressed: syncing ? null : _preflight,
-                icon: const Icon(Icons.fact_check_outlined),
-                label: const Text('预检下载内容'),
-              ),
-            ],
-            if (plan != null) ...[
-              const SizedBox(height: 8),
-              Card(
-                color: Colors.green.withValues(alpha: .14),
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        '预检通过',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 6),
-                      _SettingRow(
-                        label: '预计记录',
-                        value: '${plan['totalRecords'] ?? 0} 条',
-                      ),
-                      _SettingRow(
-                        label: '校验错误',
-                        value: '${plan['errorCount'] ?? 0} 条',
-                      ),
-                      const SizedBox(height: 8),
-                      FilledButton.icon(
-                        onPressed: syncing ? null : _restore,
-                        icon: const Icon(Icons.restore_outlined),
-                        label: const Text('确认恢复到当前账本'),
-                      ),
                     ],
                   ),
                 ),

@@ -19,7 +19,7 @@ void main() {
   });
 
   test(
-    'migrates the old localhost default without losing session secrets',
+    'moves localhost to the default and keeps credentials on localhost',
     () async {
       values[MobileApiSessionStore.baseUrlStorageKey] = 'http://localhost:3000';
       values[MobileApiSessionStore.cookieStorageKey] =
@@ -33,13 +33,33 @@ void main() {
       // not recorded, so they cannot be safely scoped to the new endpoint.
       expect(store.hasSession, isFalse);
       expect(store.cookie, isNull);
-      expect(store.autoLogSecret, 'auto-log-secret');
+      expect(store.autoLogSecret, isEmpty);
+      expect(values[MobileApiSessionStore.autoLogSecretStorageKey], 'auto-log-secret');
       expect(
         values[MobileApiSessionStore.baseUrlStorageKey],
         MobileApiSessionStore.defaultBaseUrl,
       );
     },
   );
+
+  test('moves a saved OCI endpoint to NAS and requires fresh login', () async {
+    values.addAll({
+      MobileApiSessionStore.baseUrlStorageKey: MobileApiSessionStore.ociBaseUrl,
+      MobileApiSessionStore.cookieStorageKey: 'neo_ledger_session=test',
+      MobileApiSessionStore.cookieOriginStorageKey: 'https://ledger.985251.xyz:443',
+      MobileApiSessionStore.autoLogSecretStorageKey: 'old-integration-token',
+    });
+    await store.load();
+    expect(store.baseUrl, 'https://ledger-nas.985251.xyz');
+    expect(store.migratedFromOci, isTrue);
+    expect(store.hasSession, isFalse);
+    expect(store.autoLogSecret, isEmpty);
+    await store.load();
+    expect(store.baseUrl, 'https://ledger-nas.985251.xyz');
+    expect(store.autoLogSecret, isEmpty);
+    expect(values[MobileApiSessionStore.autoLogSecretOriginStorageKey],
+        'https://ledger.985251.xyz:443');
+  });
 
   test(
     'normalizes server URL and captures only the app session cookie',
@@ -73,6 +93,8 @@ void main() {
     expect(values, {
       MobileApiSessionStore.baseUrlStorageKey: 'https://example.test',
       MobileApiSessionStore.autoLogSecretStorageKey: 'integration-secret',
+      MobileApiSessionStore.autoLogSecretOriginStorageKey:
+          'https://example.test:443',
     });
   });
 }

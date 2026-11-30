@@ -121,19 +121,19 @@ abstract final class FeatureCatalog {
     ),
     NativeFeature(
       id: 'server-sync',
-      label: '服务器双向同步与离线队列',
+      label: '同一服务器账本同步与离线队列',
       entryPoint: '设置 / 连接与同步',
       availability: _common,
     ),
     NativeFeature(
       id: 'quick-sync',
-      label: '快捷指令、NAS 与 P2P 同步',
+      label: '快捷指令与 Android 自动记账',
       entryPoint: '设置 / 快捷同步',
       availability: _common,
     ),
     NativeFeature(
       id: 'security',
-      label: '备份、WebDAV、Passkey 与隐私锁',
+      label: '备份、恢复、Passkey 与隐私锁',
       entryPoint: '设置 / 隐私与安全',
       availability: _common,
     ),

@@ -22,7 +22,8 @@ public final class NeoCompanionBridge {
     public static void configure(Context context, String endpoint, String secret, int ledgerId,
                                  boolean wechat, boolean alipay, boolean marketApps,
                                  String extraPackages) throws Exception {
-        SettingsStore store = new SettingsStore(context.getApplicationContext());
+        Context app = context.getApplicationContext();
+        SettingsStore store = new SettingsStore(app);
         store.save(endpoint, secret, ledgerId, wechat, alipay, marketApps,
                 extraPackages == null ? "" : extraPackages);
     }
@@ -32,6 +33,7 @@ public final class NeoCompanionBridge {
         SettingsStore store = new SettingsStore(app);
         Map<String, Object> result = new HashMap<>();
         result.put("configured", store.configured());
+        result.put("endpointMigrationRequired", store.requiresEndpointReconfigure());
         result.put("endpoint", store.endpoint());
         result.put("ledgerId", store.ledgerId());
         result.put("wechat", store.wechatEnabled());
@@ -39,6 +41,7 @@ public final class NeoCompanionBridge {
         result.put("marketApps", store.marketAppsEnabled());
         result.put("extraPackages", store.extraPackages());
         result.put("pending", new PendingEventStore(app).count());
+        result.put("legacyPending", new PendingEventStore(app).legacyCount());
         result.put("notificationEnabled", notificationEnabled(app));
         result.put("accessibilityEnabled", accessibilityEnabled(app));
         result.put("listenerConnectedAt", store.listenerConnectedAt());
