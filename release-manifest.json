@@ -20,7 +20,7 @@
     "macosPreviewTag": null,
     "macosPackageSigned": false,
     "macosPackageNotarized": false,
-    "macosPackageNote": "macOS DMG/ZIP 已包含在稳定版 Release 中，但未配置 Developer ID 签名/公证，首次打开时可能需要在系统设置中手动允许。"
+    "macosPackageNote": "macOS 1.5.4 安装包暂未发布，待 GitHub macOS 构建恢复后补发。"
   },
   "platforms": {
     "android": {
