@@ -13,6 +13,7 @@ release-artifacts
 android-companion/.gradle
 android-companion/app/build
 .env*
+deploy/production.env
 outputs
 work
 backups
