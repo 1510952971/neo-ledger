@@ -5,10 +5,7 @@ import {
   fetchClientText,
   fetchClientJson,
   MAX_OFFLINE_SYNC_RESPONSE_BYTES,
-  MAX_P2P_PACKAGE_RESPONSE_BYTES,
   MAX_RESTORE_UPLOAD_BYTES,
-  MAX_SYNC_SNAPSHOT_RESPONSE_BYTES,
-  MAX_WEBDAV_RESPONSE_BYTES,
   parseClientJson,
 } from "../app/client-api.ts";
 
@@ -68,9 +65,6 @@ test("client API preserves caller cancellation while applying its own timeout", 
 });
 
 test("sync response budgets stay finite and leave ordinary API defaults unchanged", () => {
-  assert.equal(MAX_P2P_PACKAGE_RESPONSE_BYTES, 8 * 1024 * 1024);
   assert.equal(MAX_OFFLINE_SYNC_RESPONSE_BYTES, 8 * 1024 * 1024);
   assert.equal(MAX_RESTORE_UPLOAD_BYTES, 50 * 1024 * 1024);
-  assert.equal(MAX_SYNC_SNAPSHOT_RESPONSE_BYTES, 50 * 1024 * 1024);
-  assert.equal(MAX_WEBDAV_RESPONSE_BYTES, 55 * 1024 * 1024);
 });

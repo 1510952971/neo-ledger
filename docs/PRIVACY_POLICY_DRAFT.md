@@ -11,7 +11,7 @@
 
 ## 本地、自托管与云端边界
 
-local/self-hosted 数据由部署者负责存储和访问控制；hosted 数据由 [运营主体] 按服务条款处理。WebDAV 端到端加密包的密钥不发送给 Neo Ledger。
+local/self-hosted 数据由部署者负责存储和访问控制；hosted 数据由 [运营主体] 按服务条款处理。NAS→OCI 灾备仅上传加密、版本化快照；解密口令不发送给 Neo Ledger 或 OCI 接收端。
 
 ## 用户权利与保存期
 

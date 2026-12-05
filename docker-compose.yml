@@ -10,7 +10,6 @@ services:
       TZ: Asia/Shanghai
       DEPLOYMENT_MODE: ${DEPLOYMENT_MODE:-self_hosted}
       NEO_ALLOWED_HOSTS: ${NEO_ALLOWED_HOSTS:-}
-      NEO_WEBDAV_ALLOWED_HOSTS: ${NEO_WEBDAV_ALLOWED_HOSTS:-}
       NEO_HSTS: ${NEO_HSTS:-false}
       NEO_TRUSTED_AUTH_HEADERS: ${NEO_TRUSTED_AUTH_HEADERS:-false}
       NEO_TRUSTED_AUTH_SECRET: ${NEO_TRUSTED_AUTH_SECRET:-}
@@ -30,7 +29,6 @@ services:
       ALIPAY_APP_ID: ${ALIPAY_APP_ID:-}
       ALIPAY_PRIVATE_KEY: ${ALIPAY_PRIVATE_KEY:-}
       ALIPAY_PUBLIC_KEY: ${ALIPAY_PUBLIC_KEY:-}
-      P2P_STUN_URLS: ${P2P_STUN_URLS:-}
     volumes:
       - neo-ledger-data:/app/.wrangler
 

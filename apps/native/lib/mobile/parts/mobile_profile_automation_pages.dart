@@ -289,7 +289,7 @@ class MobileProfilePage extends StatelessWidget {
                 _SettingsRow(
                   icon: '🧾',
                   title: '隐私诊断',
-                  subtitle: '查看并自行复制不含财务内容的 API 错误摘要',
+                  subtitle: '查看并复制脱敏 API 耗时与同步阶段摘要',
                   onTap: () => showModalBottomSheet<void>(
                     context: context,
                     isScrollControlled: true,
@@ -882,7 +882,6 @@ class _MobileConnectionSyncSheetState extends State<MobileConnectionSyncSheet> {
     setState(() => syncing = true);
     try {
       await widget.controller.syncQueue();
-      await widget.controller.refresh();
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('同步完成，数据已刷新')));

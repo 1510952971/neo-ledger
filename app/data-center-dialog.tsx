@@ -1,18 +1,14 @@
 import type { RefObject } from "react";
 import type { ParsedStatementItem } from "./bill-file-parser";
 import type { BillImportSummary } from "./bill-import-workflow";
-import type { WebdavConfig, WebdavSession } from "./browser-settings-state";
-import type { NearbyDownload, NearbyPackage, NearbyPeer } from "./nearby-sync-state";
 import type { QuickSyncStatus } from "./quick-sync-state";
-import type { RestoreSnapshot, SyncConflictReport } from "./data-center-restore-state";
+import type { RestoreSnapshot } from "./data-center-restore-state";
 import type { RestoreSummary } from "./restore-result-state";
 import type { AppUpdateInfo } from "./app-update-control";
 import type { NativeUpdateInfo } from "./native-update-control";
 import { AppUpdateSection } from "./app-update-section";
 import { NativeUpdateSection } from "./native-update-section";
 import { BillImportSection } from "./bill-import-section";
-import { NearbySyncSection } from "./nearby-sync-section";
-import { WebdavSyncSection } from "./webdav-sync-section";
 import { QuickSyncSection } from "./quick-sync-section";
 
 type Currency = "CNY" | "USD" | "JPY" | "EUR";
@@ -66,36 +62,6 @@ type BillImportModel = {
   onAssignAccount: (accountKey: string, accountId: number) => void;
   onRemoveItem: (index: number) => void;
 };
-type NearbyModel = {
-  accessUrl: string;
-  pairingCode: string;
-  receiveCode: string;
-  download: NearbyDownload | null;
-  packages: NearbyPackage[];
-  packageId: string;
-  uploading: boolean;
-  peers: NearbyPeer[];
-  status: string;
-  onCopy: (value: string) => void | Promise<unknown>;
-  onStatus: (value: string) => void;
-  onRefreshAddress: () => void;
-  onCreatePackage: () => void | Promise<unknown>;
-  onDownloadPackage: () => void;
-  onUploadPackage: () => void | Promise<unknown>;
-  onReceiveCodeChange: (value: string) => void;
-  onReceivePackage: (id: string) => void;
-};
-type WebdavModel = {
-  config: WebdavConfig;
-  session: WebdavSession;
-  mode: string | null;
-  syncing: boolean;
-  status: string;
-  onConfigChange: (patch: Partial<WebdavConfig>) => void;
-  onSessionChange: (patch: Partial<WebdavSession>) => void;
-  onPreset: () => void;
-  onSync: (formData: FormData) => void | Promise<void>;
-};
 type QuickSyncModel = {
   accessUrl: string;
   ledgerId: number;
@@ -128,9 +94,7 @@ export function DataCenterDialog({
   update,
   nativeUpdate,
   billImport,
-  nearby,
-  webdav,
-  conflictReport,
+  formatTimestamp,
   quickSync,
 }: {
   open: boolean;
@@ -154,17 +118,10 @@ export function DataCenterDialog({
     onCheck: () => void | Promise<unknown>;
   };
   billImport: BillImportModel;
-  nearby: NearbyModel;
-  webdav: WebdavModel;
-  conflictReport: {
-    report: SyncConflictReport | null;
-    label: (row: Record<string, unknown>) => string;
-    formatTimestamp: (value: string) => string;
-  };
+  formatTimestamp: (value: string) => string;
   quickSync: QuickSyncModel;
 }) {
   if (!open) return null;
-  const { report, label, formatTimestamp } = conflictReport;
   return (
     <dialog className="expense-dialog data-dialog" ref={dialogRef} onCancel={onClose}>
       <div className="expense-form">
@@ -235,7 +192,7 @@ export function DataCenterDialog({
           accountActionKey={billImport.accountActionKey}
           accounts={billImport.accounts}
           formatCurrency={billImport.formatCurrency}
-          formatTimestamp={conflictReport.formatTimestamp}
+          formatTimestamp={formatTimestamp}
           onClean={billImport.onClean}
           onParseFiles={billImport.onParseFiles}
           onUndoBatch={billImport.onUndoBatch}
@@ -245,54 +202,6 @@ export function DataCenterDialog({
           onAssignAccount={billImport.onAssignAccount}
           onRemoveItem={billImport.onRemoveItem}
         />
-        <NearbySyncSection
-          accessUrl={nearby.accessUrl}
-          pairingCode={nearby.pairingCode}
-          receiveCode={nearby.receiveCode}
-          download={nearby.download}
-          packages={nearby.packages}
-          packageId={nearby.packageId}
-          uploading={nearby.uploading}
-          peers={nearby.peers}
-          status={nearby.status}
-          pending={pending}
-          onCopy={nearby.onCopy}
-          onStatus={nearby.onStatus}
-          onRefreshAddress={nearby.onRefreshAddress}
-          onCreatePackage={nearby.onCreatePackage}
-          onDownloadPackage={nearby.onDownloadPackage}
-          onUploadPackage={nearby.onUploadPackage}
-          onReceiveCodeChange={nearby.onReceiveCodeChange}
-          onReceivePackage={nearby.onReceivePackage}
-        />
-        <WebdavSyncSection
-          config={webdav.config}
-          session={webdav.session}
-          mode={webdav.mode}
-          syncing={webdav.syncing}
-          status={webdav.status}
-          onConfigChange={webdav.onConfigChange}
-          onSessionChange={webdav.onSessionChange}
-          onPreset={webdav.onPreset}
-          onSync={webdav.onSync}
-        />
-        {report && report.conflictCount > 0 && (
-          <section className="sync-conflict-report">
-            <div><p className="eyebrow">SYNC CONFLICT REPORT</p><h3>最近同步冲突</h3><span>共 {report.conflictCount} 项，按更新时间与稳定内容指纹合并</span></div>
-            <div className="sync-conflict-grid" role="table" aria-label="同步冲突比较">
-              <div role="row" className="sync-conflict-head"><b role="columnheader">记录</b><b role="columnheader">本机</b><b role="columnheader">云端</b><b role="columnheader">合并结果</b></div>
-              {report.conflicts.slice(0, 10).map((conflict) => (
-                <div role="row" key={`${conflict.table}:${conflict.syncId}`}>
-                  <span role="cell">{conflict.table}</span>
-                  <span role="cell">{label(conflict.local)}<small>{formatTimestamp(conflict.localTimestamp)}</small></span>
-                  <span role="cell">{label(conflict.remote)}<small>{formatTimestamp(conflict.remoteTimestamp)}</small></span>
-                  <strong role="cell">{label(conflict.result)}<small>{conflict.winner === "local" ? "采用本机" : "采用云端"}</small></strong>
-                </div>
-              ))}
-            </div>
-            {(report.conflictCount > 10 || report.truncated > 0) && <small>仅展示前 10 项；其余冲突已按相同规则处理。</small>}
-          </section>
-        )}
         <QuickSyncSection
           accessUrl={quickSync.accessUrl}
           ledgerId={quickSync.ledgerId}

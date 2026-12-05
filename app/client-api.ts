@@ -4,11 +4,6 @@ export const DEFAULT_CLIENT_RESPONSE_BYTES = 512 * 1024;
 // Bill parsing can legitimately return thousands of review rows. Keep a
 // dedicated finite budget instead of weakening the default for every API.
 export const MAX_BILL_IMPORT_RESPONSE_BYTES = 15 * 1024 * 1024;
-// Full encrypted/local-first snapshots are intentionally larger than ordinary
-// API responses, but still need a browser-side ceiling before JSON.parse.
-export const MAX_SYNC_SNAPSHOT_RESPONSE_BYTES = 50 * 1024 * 1024;
-export const MAX_WEBDAV_RESPONSE_BYTES = 55 * 1024 * 1024;
-export const MAX_P2P_PACKAGE_RESPONSE_BYTES = 8 * 1024 * 1024;
 export const MAX_OFFLINE_SYNC_RESPONSE_BYTES = 8 * 1024 * 1024;
 export const MAX_RESTORE_UPLOAD_BYTES = 50 * 1024 * 1024;
 const DEFAULT_CLIENT_TIMEOUT_MS = 15_000;

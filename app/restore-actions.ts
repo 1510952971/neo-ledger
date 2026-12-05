@@ -66,21 +66,3 @@ export function restoreSavedSnapshot(input: {
     MAX_RESTORE_UPLOAD_BYTES,
   );
 }
-
-export function restoreSnapshotData(input: {
-  snapshot: Record<string, unknown>;
-  dryRun?: boolean;
-  planChecksum?: string;
-  request?: RequestJson;
-}) {
-  const request = input.request ?? fetchClientJson;
-  return request<RestoreActionResult>(
-    restoreSnapshotUrl,
-    {
-      method: "POST",
-      headers: restoreHeaders(input),
-      body: JSON.stringify(input.snapshot),
-    },
-    MAX_RESTORE_UPLOAD_BYTES,
-  );
-}

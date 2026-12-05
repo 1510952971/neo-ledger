@@ -4,8 +4,6 @@ import test from "node:test";
 
 for (const [label, file] of [
   ["待确认流水", "../app/api/pending-transactions/route.ts"],
-  ["附近同步包", "../app/api/p2p/packages/route.ts"],
-  ["附近 CRDT 同步", "../app/api/p2p/crdt/route.ts"],
   ["账本", "../app/api/ledgers/route.ts"],
   ["安全审计", "../app/api/security/audit/route.ts"],
 ]) {

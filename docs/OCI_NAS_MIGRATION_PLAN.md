@@ -1,6 +1,6 @@
 # Neo Ledger 极空间主数据 + OCI 加密备份方案
 
-**最新架构决定（2026-11-21）：极空间 NAS 为唯一主数据库，OCI 仅作加密备份和恢复端。**本文件中 2026-11-19 和 2026-11-21 前段记录中的“OCI 主库、NAS 备份端”均为历史状态，已被该决定取代。详见 [NAS_PRIMARY_OCI_BACKUP_PLAN.md](./NAS_PRIMARY_OCI_BACKUP_PLAN.md)。
+**历史状态说明（2026-11-24）：**本文件保留 2026-11-21 的运维记录。本文中 WebDAV/附近同步和 OCI 主站建议已被 [NAS_PRIMARY_OCI_BACKUP_PLAN.md](./NAS_PRIMARY_OCI_BACKUP_PLAN.md) 与 [DELIVERY_RECOVERY_PLAN_2026-11-24.md](./DELIVERY_RECOVERY_PLAN_2026-11-24.md) 取代；不要按本文旧拓扑执行切换或清理。历史验收记录仅供追溯。
 
 当前 NAS 独立 HTTPS 入口、OCI 密文接收器及恢复演练尚未完成。完成这些步骤前不切换客户端默认服务，也不宣称 OCI 灾备已就绪。
 

@@ -45,11 +45,13 @@ export async function sendMail(input: {
     });
     const responseText = await readResponseTextWithLimit(response, 32 * 1024);
     if (!response.ok) {
-      const detail = responseText.slice(0, 300);
-      console.error(`[邮件发送失败] ${response.status} ${detail}`);
+      // Never put provider response bodies in logs: they may contain recipient
+      // addresses or other request details. Status alone is enough to diagnose
+      // configuration, throttling and provider outages.
+      console.error(`[邮件发送失败] Resend HTTP ${response.status}`);
       const domainPending =
         response.status === 403 &&
-        /domain is not verified|verify your domain/i.test(detail);
+        /domain is not verified|verify your domain/i.test(responseText);
       return {
         ok: false,
         error: domainPending
@@ -58,13 +60,24 @@ export async function sendMail(input: {
             ? "邮件服务密钥无效，请检查 RESEND_API_KEY"
             : response.status === 403
               ? "邮件服务暂无发送权限，请检查 Resend 配置"
+              : response.status === 422
+                ? "发件地址或收件地址未通过 Resend 校验，请检查 MAIL_FROM 和域名验证"
+                : response.status === 429
+                  ? "邮件发送过于频繁，请稍后再试"
+                  : response.status >= 500
+                    ? "邮件服务暂时不可用，请稍后重试"
               : "邮件发送失败，请稍后再试",
       };
     }
     return { ok: true };
   } catch (error) {
-    console.error("[邮件发送异常]", error);
-    return { ok: false, error: "邮件服务连接失败" };
+    const timeout =
+      error instanceof Error && /超时|timeout|aborted/i.test(error.message);
+    console.error(`[邮件发送异常] ${timeout ? "timeout" : "network/error"}`);
+    return {
+      ok: false,
+      error: timeout ? "连接邮件服务超时，请稍后重试" : "邮件服务连接失败，请检查 NAS 出站网络",
+    };
   }
 }
 

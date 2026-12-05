@@ -3,7 +3,6 @@ import { ApiAccessError } from "./api-security";
 /** API JSON body limits are enforced before JSON.parse. */
 export const MAX_RESTORE_BODY_BYTES = 50 * 1024 * 1024;
 export const MAX_BILL_IMPORT_BODY_BYTES = 15 * 1024 * 1024;
-export const MAX_WEBDAV_BODY_BYTES = 55 * 1024 * 1024;
 export const MAX_EXTERNAL_API_BODY_BYTES = 64 * 1024;
 // Ordinary business mutations use strict Zod schemas after parsing. Keep the
 // transport budget finite before JSON.parse, while leaving room for bounded
@@ -16,9 +15,8 @@ export const MAX_PASSKEY_BODY_BYTES = 128 * 1024;
 // Avatar data URLs can be up to 512KB; leave bounded JSON framing headroom
 // while keeping authentication requests far below an unbounded parser.
 export const MAX_AUTH_BODY_BYTES = 1 * 1024 * 1024;
-// Offline/P2P payloads may contain many encrypted records, but still need a
-// finite parser budget. The endpoint-level validators apply tighter field and
-// item limits after this transport-level cap.
+// Internal and offline-sync payloads still need a finite parser budget.
+// Endpoint validators apply tighter field and item limits after this cap.
 export const MAX_PROTOCOL_BODY_BYTES = 8 * 1024 * 1024;
 const DEFAULT_BODY_TIMEOUT_MS = 15_000;
 

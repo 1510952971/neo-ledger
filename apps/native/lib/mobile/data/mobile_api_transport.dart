@@ -21,11 +21,15 @@ class MobileApiTransport {
     required this.session,
     MobileApiRequest? request,
     this.idempotencyKeys,
-  }) : _request = request ?? _httpRequest;
+  }) : _request = request,
+       _client = request == null ? http.Client() : null;
 
   final MobileApiSessionStore session;
-  final MobileApiRequest _request;
+  final MobileApiRequest? _request;
+  final http.Client? _client;
   final MobileIdempotencyKeyStore? idempotencyKeys;
+
+  void close() => _client?.close();
 
   Future<http.Response> send(
     String method,
@@ -43,7 +47,8 @@ class MobileApiTransport {
     };
     if (extraHeaders != null) headers.addAll(extraHeaders);
     if (body != null) headers['Content-Type'] = 'application/json';
-    if (includeCookie && session.hasSession &&
+    if (includeCookie &&
+        session.hasSession &&
         _originOf(uri) == session.origin) {
       headers['Cookie'] = session.cookie!;
     }
@@ -107,10 +112,16 @@ class MobileApiTransport {
     Map<String, String> headers,
     String? body,
   ) async {
+    final stopwatch = Stopwatch()..start();
+    int? statusCode;
     try {
-      final response = await _request(method, uri, headers, body).timeout(
-        const Duration(seconds: 20),
-      );
+      final request = _request;
+      final response =
+          await (request != null
+                  ? request(method, uri, headers, body)
+                  : _sendWithClient(method, uri, headers, body))
+              .timeout(const Duration(seconds: 20));
+      statusCode = response.statusCode;
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw ApiException(_errorMessage(response), response.statusCode);
       }
@@ -121,6 +132,14 @@ class MobileApiTransport {
       throw const ApiException('服务器响应超时，请检查网络后重试。');
     } catch (error) {
       throw ApiException('无法连接 ${session.baseUrl}：$error');
+    } finally {
+      stopwatch.stop();
+      MobileDiagnostics.instance.recordApiDuration(
+        method: method,
+        path: uri.path,
+        durationMs: stopwatch.elapsedMilliseconds,
+        statusCode: statusCode,
+      );
     }
   }
 
@@ -140,23 +159,18 @@ class MobileApiTransport {
     return value;
   }
 
-  static Future<http.Response> _httpRequest(
+  Future<http.Response> _sendWithClient(
     String method,
     Uri uri,
     Map<String, String> headers,
     String? body,
   ) async {
-    final client = http.Client();
     final request = http.Request(method, uri)
       ..headers.addAll(headers)
       ..followRedirects = false;
     if (body != null) request.body = body;
-    try {
-      final streamed = await client.send(request);
-      return await http.Response.fromStream(streamed);
-    } finally {
-      client.close();
-    }
+    final streamed = await _client!.send(request);
+    return http.Response.fromStream(streamed);
   }
 
   static String _originOf(Uri uri) =>

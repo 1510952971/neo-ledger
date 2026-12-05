@@ -15,7 +15,6 @@ export async function GET(request: Request) {
     !trustedHeaders ||
     (String(runtime.NEO_TRUSTED_AUTH_SECRET || "").length >= 32 &&
       String(runtime.NEO_TRUSTED_PROXY_IPS || "").trim().length > 0);
-  const webdavHosts = hostAllowlist(runtime, "NEO_WEBDAV_ALLOWED_HOSTS");
   const allowedHosts = hostAllowlist(runtime);
   const secureConfiguration = deployment.secure;
   return NextResponse.json(
@@ -26,7 +25,6 @@ export async function GET(request: Request) {
       secureConfiguration,
       hstsEnabled,
       trustedProxyReady,
-      webdavAllowlistConfigured: webdavHosts.length > 0,
       hostAllowlistConfigured: allowedHosts.length > 0,
       configurationIssues: deployment.blocking.map((issue) => issue.code),
       configurationWarnings: deployment.warnings.map((issue) => issue.code),

@@ -23,6 +23,7 @@ import 'mobile/data/mobile_local_cache_store.dart';
 import 'mobile/core/mobile_design.dart';
 import 'mobile/domain/offline_projection.dart';
 import 'mobile/domain/mobile_background_refresh_policy.dart';
+import 'mobile/domain/mobile_diagnostics.dart';
 import 'mobile/domain/mobile_import_batcher.dart';
 import 'mobile/core/mobile_route_registry.dart';
 import 'shortcut_entry.dart';
@@ -36,7 +37,7 @@ const _brand = Color(0xffa5ff4f);
 const _surface = Color(0xff101116);
 const _surfaceAlt = Color(0xff1b1b23);
 const _muted = Color(0xffa4a8a1);
-const _nativeVersion = '1.5.4';
+const _nativeVersion = '1.5.8';
 const _shortcutChannel = MethodChannel('online.eyeme.neo_ledger/shortcuts');
 const _assetTypes = [
   '房产',
@@ -301,6 +302,8 @@ class LedgerController extends ChangeNotifier {
   MobileCoreSnapshotStore? _coreSnapshotStore;
   MobileOfflineQueueStore? _offlineQueueStore;
   Future<void>? _refreshOperation;
+  Future<void>? _advancedRefreshOperation;
+  int? _requestedAdvancedLedgerId;
   Future<void>? _syncOperation;
   String? _ledgerSyncRevisionMarker;
 
@@ -390,7 +393,6 @@ class LedgerController extends ChangeNotifier {
     required String email,
     required String displayName,
     required String password,
-    required String inviteCode,
     String? code,
   }) async {
     loading = true;
@@ -403,7 +405,6 @@ class LedgerController extends ChangeNotifier {
         email: email,
         displayName: displayName,
         password: password,
-        inviteCode: inviteCode,
         code: code,
       );
       await _selectAccountStores(user!.username);
@@ -422,7 +423,6 @@ class LedgerController extends ChangeNotifier {
     required String url,
     required String email,
     required String purpose,
-    String? inviteCode,
   }) async {
     loading = true;
     error = null;
@@ -432,7 +432,6 @@ class LedgerController extends ChangeNotifier {
       await api.requestEmailCode(
         email: email,
         purpose: purpose,
-        inviteCode: inviteCode,
       );
     } catch (value) {
       error = '$value';
@@ -605,10 +604,13 @@ class LedgerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> refresh({bool silent = false}) {
+  Future<void> refresh({bool silent = false, bool includeAdvanced = true}) {
     final inFlight = _refreshOperation;
     if (inFlight != null) return inFlight;
-    final operation = _refreshInternal(silent: silent);
+    final operation = _refreshInternal(
+      silent: silent,
+      includeAdvanced: includeAdvanced,
+    );
     _refreshOperation = operation;
     operation.then<void>(
       (_) {
@@ -621,7 +623,10 @@ class LedgerController extends ChangeNotifier {
     return operation;
   }
 
-  Future<void> _refreshInternal({required bool silent}) async {
+  Future<void> _refreshInternal({
+    required bool silent,
+    required bool includeAdvanced,
+  }) async {
     if (demoMode) return;
     if (!authenticated && !api.hasSession) return;
     if (!silent) {
@@ -638,10 +643,46 @@ class LedgerController extends ChangeNotifier {
       transactions = await api.fetchTransactions(ledger.id);
       _projectQueueIntoTransactions();
       _ledgerSyncRevisionMarker = await api.fetchLedgerSyncRevision(ledger.id);
-      await _refreshAdvanced(ledger.id);
       await _persistCoreSnapshot();
       error = null;
       if (silent) notifyListeners();
+      if (includeAdvanced) _refreshAdvancedInBackground(ledger.id);
+    } catch (value) {
+      if (!silent) error = '$value';
+      rethrow;
+    } finally {
+      if (!silent) {
+        loading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Refresh only the selected ledger for an explicit sync. The ledger list
+  /// is already known locally, so fetch the three independent core resources
+  /// together rather than serially paying a WAN round trip for each one.
+  Future<void> _refreshSelectedLedgerCore({required bool silent}) async {
+    if (demoMode || (!authenticated && !api.hasSession)) return;
+    final ledger = selectedLedger;
+    if (ledger == null) throw const ApiException('没有可用的账本');
+    if (!silent) {
+      loading = true;
+      error = null;
+      notifyListeners();
+    }
+    try {
+      final values = await Future.wait<dynamic>([
+        api.fetchAccounts(ledger.id),
+        api.fetchTransactions(ledger.id),
+        api.fetchLedgerSyncRevision(ledger.id),
+      ]);
+      accounts = values[0] as List<Account>;
+      transactions = values[1] as TransactionPage;
+      _projectQueueIntoTransactions();
+      _ledgerSyncRevisionMarker = values[2] as String;
+      await _persistCoreSnapshot();
+      error = null;
+      notifyListeners();
     } catch (value) {
       if (!silent) error = '$value';
       rethrow;
@@ -1542,25 +1583,37 @@ class LedgerController extends ChangeNotifier {
     queue = [...queue, entry];
     _projectQueueIntoTransactions(basePage: previousTransactions);
     notifyListeners();
+    final localPersistTimer = Stopwatch()..start();
+    var localPersistSucceeded = false;
     try {
       await _persistQueue();
+      localPersistSucceeded = true;
     } catch (_) {
       queue = previousQueue;
       transactions = previousTransactions;
       notifyListeners();
       rethrow;
+    } finally {
+      localPersistTimer.stop();
+      MobileDiagnostics.instance.recordSyncOperation(
+        source: 'entry',
+        stage: 'local-persist',
+        durationMs: localPersistTimer.elapsedMilliseconds,
+        succeeded: localPersistSucceeded,
+      );
     }
-    try {
-      await syncQueue();
-    } catch (_) {
-      // 保留在队列，生命周期轮询会在恢复联网后自动重试。
-    }
+    // The queue is already durable and projected into the visible ledger.
+    // Never make the entry form wait for WAN/NAS latency; delivery continues
+    // in the background and the item remains queued until the server acks it.
+    unawaited(
+      syncQueue(silent: true, source: 'entry').catchError((Object _) {}),
+    );
   }
 
-  Future<void> syncQueue({bool silent = false}) {
+  Future<void> syncQueue({bool silent = false, String source = 'manual'}) {
     final inFlight = _syncOperation;
     if (inFlight != null) return inFlight;
-    final operation = _syncQueueInternal(silent: silent);
+    final operation = _syncQueueInternal(silent: silent, source: source);
     _syncOperation = operation;
     operation.then<void>(
       (_) {
@@ -1573,17 +1626,59 @@ class LedgerController extends ChangeNotifier {
     return operation;
   }
 
-  Future<void> _syncQueueInternal({required bool silent}) async {
-    if (queue.isNotEmpty) {
-      final synced = await api.syncEntries(queue);
-      final syncedSet = synced.toSet();
-      queue = queue
-          .where((item) => !syncedSet.contains(item.offlineId))
-          .toList();
-      await _persistQueue();
+  Future<void> _syncQueueInternal({
+    required bool silent,
+    required String source,
+  }) async {
+    final totalTimer = Stopwatch()..start();
+    var totalSucceeded = false;
+    try {
+      if (queue.isNotEmpty) {
+        final uploadTimer = Stopwatch()..start();
+        var uploadSucceeded = false;
+        try {
+          final synced = await api.syncEntries(queue);
+          final syncedSet = synced.toSet();
+          queue = queue
+              .where((item) => !syncedSet.contains(item.offlineId))
+              .toList();
+          await _persistQueue();
+          uploadSucceeded = true;
+        } finally {
+          uploadTimer.stop();
+          MobileDiagnostics.instance.recordSyncOperation(
+            source: source,
+            stage: 'queue-upload',
+            durationMs: uploadTimer.elapsedMilliseconds,
+            succeeded: uploadSucceeded,
+          );
+        }
+      }
+      final refreshTimer = Stopwatch()..start();
+      var refreshSucceeded = false;
+      try {
+        await _refreshSelectedLedgerCore(silent: silent);
+        refreshSucceeded = true;
+      } finally {
+        refreshTimer.stop();
+        MobileDiagnostics.instance.recordSyncOperation(
+          source: source,
+          stage: 'core-refresh',
+          durationMs: refreshTimer.elapsedMilliseconds,
+          succeeded: refreshSucceeded,
+        );
+      }
+      notifyListeners();
+      totalSucceeded = true;
+    } finally {
+      totalTimer.stop();
+      MobileDiagnostics.instance.recordSyncOperation(
+        source: source,
+        stage: 'total',
+        durationMs: totalTimer.elapsedMilliseconds,
+        succeeded: totalSucceeded,
+      );
     }
-    await refresh(silent: silent);
-    notifyListeners();
   }
 
   Future<void> addMember({required String name, String icon = '👤'}) async {
@@ -1907,31 +2002,46 @@ class LedgerController extends ChangeNotifier {
 
   Future<void> _refreshAdvanced(int ledgerId) async {
     dailyAnalysis = null;
-    final values = await Future.wait<dynamic>([
-      _optional(() => api.fetchAnalysis(ledgerId)),
-      _optional(() => api.fetchBudgets(ledgerId)),
-      _optional(() => api.fetchSubscriptions(ledgerId)),
-      _optional(() => api.fetchInstallments(ledgerId)),
-      _optional(() => api.fetchSavingsGoals(ledgerId)),
-      _optional(() => api.fetchForecast(ledgerId)),
-      _optional(() => api.fetchAssets(ledgerId)),
-      _optional(() => api.fetchNotifications(ledgerId)),
-      _optional(() => api.fetchPendingTransactions(ledgerId)),
-      _optional(() => api.fetchMembers(ledgerId)),
-      _optional(() => api.fetchFireSettings(ledgerId)),
-      _optional(() => api.fetchEconomicSettings(ledgerId)),
-      _optional(() => api.fetchCategories(ledgerId, income: false)),
-      _optional(() => api.fetchCategories(ledgerId, income: true)),
-      _optional(() => api.fetchPreferences()),
-      _optional(() => api.fetchExchangeRates()),
-      _optional(() => api.fetchAutomationRules(ledgerId)),
-      _optional(() => api.fetchQuickSyncStatus()),
-      _optional(() => api.fetchSecuritySessions()),
-      _optional(() => api.fetchSecurityAudit()),
-      _optional(() => api.fetchAnalysis(ledgerId, dimension: '日')),
-      _optional(() => api.fetchRecurringTasks(ledgerId)),
-      _optional(() => api.fetchAchievements(ledgerId)),
-    ]);
+    // The NAS runtime uses a local SQLite database. Firing every optional
+    // screen request at once can queue dozens of reads behind it and cause
+    // the core ledger refresh to time out on slower NAS hardware.
+    final requests = <Future<dynamic> Function()>[
+      () => _optional(() => api.fetchAnalysis(ledgerId)),
+      () => _optional(() => api.fetchBudgets(ledgerId)),
+      () => _optional(() => api.fetchSubscriptions(ledgerId)),
+      () => _optional(() => api.fetchInstallments(ledgerId)),
+      () => _optional(() => api.fetchSavingsGoals(ledgerId)),
+      () => _optional(() => api.fetchForecast(ledgerId)),
+      () => _optional(() => api.fetchAssets(ledgerId)),
+      () => _optional(() => api.fetchNotifications(ledgerId)),
+      () => _optional(() => api.fetchPendingTransactions(ledgerId)),
+      () => _optional(() => api.fetchMembers(ledgerId)),
+      () => _optional(() => api.fetchFireSettings(ledgerId)),
+      () => _optional(() => api.fetchEconomicSettings(ledgerId)),
+      () => _optional(() => api.fetchCategories(ledgerId, income: false)),
+      () => _optional(() => api.fetchCategories(ledgerId, income: true)),
+      () => _optional(() => api.fetchPreferences()),
+      () => _optional(() => api.fetchExchangeRates()),
+      () => _optional(() => api.fetchAutomationRules(ledgerId)),
+      () => _optional(() => api.fetchQuickSyncStatus()),
+      () => _optional(() => api.fetchSecuritySessions()),
+      () => _optional(() => api.fetchSecurityAudit()),
+      () => _optional(() => api.fetchAnalysis(ledgerId, dimension: '日')),
+      () => _optional(() => api.fetchRecurringTasks(ledgerId)),
+      () => _optional(() => api.fetchAchievements(ledgerId)),
+    ];
+    const batchSize = 3;
+    final values = <dynamic>[];
+    for (var start = 0; start < requests.length; start += batchSize) {
+      final end = (start + batchSize < requests.length)
+          ? start + batchSize
+          : requests.length;
+      values.addAll(
+        await Future.wait<dynamic>(
+          requests.sublist(start, end).map((request) => request()),
+        ),
+      );
+    }
     if (values[0] is AnalysisSummary) analysis = values[0] as AnalysisSummary;
     if (values[20] is AnalysisSummary) {
       dailyAnalysis = values[20] as AnalysisSummary;
@@ -2000,6 +2110,33 @@ class LedgerController extends ChangeNotifier {
       securityAudit = values[19] as SecurityAuditPage;
     }
     await _persistCoreSnapshot();
+  }
+
+  void _refreshAdvancedInBackground(int ledgerId) {
+    _requestedAdvancedLedgerId = ledgerId;
+    if (_advancedRefreshOperation != null) return;
+    late final Future<void> operation;
+    operation = Future<void>(() async {
+      while (_requestedAdvancedLedgerId != null) {
+        final requestedLedgerId = _requestedAdvancedLedgerId!;
+        _requestedAdvancedLedgerId = null;
+        await _refreshAdvanced(requestedLedgerId);
+        if (selectedLedger?.id == requestedLedgerId) notifyListeners();
+      }
+    });
+    _advancedRefreshOperation = operation;
+    operation.then<void>(
+      (_) {
+        if (identical(_advancedRefreshOperation, operation)) {
+          _advancedRefreshOperation = null;
+        }
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (identical(_advancedRefreshOperation, operation)) {
+          _advancedRefreshOperation = null;
+        }
+      },
+    );
   }
 
   Future<void> markNotificationsRead() async {
@@ -3285,6 +3422,7 @@ class LedgerController extends ChangeNotifier {
   @override
   void dispose() {
     _refreshOperation = null;
+    api.close();
     super.dispose();
   }
 }
@@ -3301,7 +3439,6 @@ class LoginPage extends StatefulWidget {
 class _LoginPageState extends State<LoginPage> {
   late final url = TextEditingController(text: widget.controller.api.baseUrl);
   final username = TextEditingController();
-  final inviteCode = TextEditingController();
   final email = TextEditingController();
   final displayName = TextEditingController();
   final password = TextEditingController();
@@ -3311,6 +3448,7 @@ class _LoginPageState extends State<LoginPage> {
   bool _registerMode = false;
   bool _resetMode = false;
   String? _validationError;
+  String? _codeNotice;
   Timer? _codeTimer;
   int _codeCooldown = 0;
 
@@ -3319,7 +3457,6 @@ class _LoginPageState extends State<LoginPage> {
     _codeTimer?.cancel();
     url.dispose();
     username.dispose();
-    inviteCode.dispose();
     email.dispose();
     displayName.dispose();
     password.dispose();
@@ -3334,6 +3471,7 @@ class _LoginPageState extends State<LoginPage> {
       _registerMode = register;
       _resetMode = reset;
       _validationError = null;
+      _codeNotice = null;
     });
     widget.controller.clearError();
   }
@@ -3357,23 +3495,24 @@ class _LoginPageState extends State<LoginPage> {
 
   Future<void> _sendCode(String purpose) async {
     if (_codeCooldown > 0 || widget.controller.loading) return;
-    if (purpose == 'register' && inviteCode.text.trim().isEmpty) {
-      setState(() => _validationError = '请先填写有效的邀请码');
-      return;
-    }
     final value = email.text.trim();
     if (!value.contains('@')) {
       setState(() => _validationError = '请输入有效邮箱地址');
       return;
     }
-    setState(() => _validationError = null);
+    setState(() {
+      _validationError = null;
+      _codeNotice = null;
+    });
     await widget.controller.requestEmailCode(
       url: url.text,
       email: value,
       purpose: purpose,
-      inviteCode: purpose == 'register' ? inviteCode.text.trim() : null,
     );
-    if (mounted && widget.controller.error == null) _startCodeCooldown();
+    if (mounted && widget.controller.error == null) {
+      _startCodeCooldown();
+      setState(() => _codeNotice = '验证码邮件已发送至 $value，请查看收件箱和垃圾邮件箱。');
+    }
   }
 
   Future<void> _submit() async {
@@ -3397,12 +3536,8 @@ class _LoginPageState extends State<LoginPage> {
       return;
     }
     if (_registerMode) {
-      if (inviteCode.text.trim().isEmpty) {
-        setState(() => _validationError = '请先填写有效的邀请码');
-        return;
-      }
       if (!email.text.trim().contains('@')) {
-        setState(() => _validationError = '邀请码注册必须填写邮箱');
+        setState(() => _validationError = '注册需要填写有效邮箱');
         return;
       }
       if (password.text != passwordConfirm.text) {
@@ -3415,7 +3550,6 @@ class _LoginPageState extends State<LoginPage> {
         email: email.text,
         displayName: displayName.text,
         password: password.text,
-        inviteCode: inviteCode.text,
         code: code.text,
       );
       return;
@@ -3536,16 +3670,6 @@ class _LoginPageState extends State<LoginPage> {
                     if (!_resetMode) const SizedBox(height: 14),
                     if (_registerMode && !_resetMode) ...[
                       TextField(
-                        controller: inviteCode,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        decoration: const InputDecoration(
-                          labelText: '一次性邀请码',
-                          helperText: '请向已注册用户获取；有效期 7 天',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
                         controller: displayName,
                         decoration: const InputDecoration(labelText: '显示名称'),
                       ),
@@ -3574,10 +3698,18 @@ class _LoginPageState extends State<LoginPage> {
                     ],
                     if (_registerMode && email.text.trim().isNotEmpty) ...[
                       _codeField('register'),
+                      if (_codeNotice != null) ...[
+                        const SizedBox(height: 6),
+                        Text(_codeNotice!, style: TextStyle(color: Theme.of(context).colorScheme.primary)),
+                      ],
                       const SizedBox(height: 12),
                     ],
                     if (_resetMode) ...[
                       _codeField('reset'),
+                      if (_codeNotice != null) ...[
+                        const SizedBox(height: 6),
+                        Text(_codeNotice!, style: TextStyle(color: Theme.of(context).colorScheme.primary)),
+                      ],
                       const SizedBox(height: 12),
                     ],
                     TextField(
@@ -3806,7 +3938,7 @@ class _NeoShellState extends State<NeoShell> with WidgetsBindingObserver {
       var refreshed = false;
       try {
         if (widget.controller.queue.isNotEmpty) {
-          await widget.controller.syncQueue(silent: true);
+          await widget.controller.syncQueue(silent: true, source: 'background');
           _backgroundRefreshPolicy.recordFullRefresh();
           refreshed = true;
         } else if (_backgroundRefreshPolicy.isFullRefreshDue()) {
@@ -7636,10 +7768,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
               _SettingRow(label: '自动记账账本', value: '$companionLedgerId'),
             _SettingRow(label: '待发送', value: '$pending 条'),
             if (legacyPending > 0)
-              _SettingRow(
-                label: '旧服务保留队列',
-                value: '$legacyPending 条（暂停发送）',
-              ),
+              _SettingRow(label: '旧服务保留队列', value: '$legacyPending 条（暂停发送）'),
             if (deliverySummary.isNotEmpty)
               _SettingRow(label: '发送统计', value: deliverySummary),
             if (lastStatus.isNotEmpty && lastStatus != '尚未发送通知')
@@ -13985,7 +14114,7 @@ class _QueueBanner extends StatelessWidget {
       child: ListTile(
         leading: const Icon(Icons.cloud_upload_outlined, color: _brand),
         title: Text('有 ${controller.pendingCount} 条待同步账单'),
-        subtitle: const Text('联网后可自动同步，也可以现在重试'),
+        subtitle: const Text('已保存在本机，正在后台同步；失败时会保留并重试'),
         trailing: TextButton(
           onPressed: controller.syncQueue,
           child: const Text('立即同步'),

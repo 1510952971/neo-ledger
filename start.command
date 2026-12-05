@@ -60,7 +60,7 @@ fi
 # ---------- 3. 启动桌面入口 ----------
 echo
 echo "正在启动 Neo Ledger ..."
-echo "手机/平板地址会在数据中心的“附近设备同步”里自动显示。"
+echo "手机/平板要共用本机账本，可在同一局域网打开这台电脑的 3000 端口。"
 echo "保持此窗口运行；按 Ctrl+C 停止。"
 echo
 exec node scripts/launch-desktop.mjs --mode dev --open

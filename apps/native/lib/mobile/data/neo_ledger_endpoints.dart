@@ -9,11 +9,10 @@ class NeoLedgerEndpoints {
     defaultValue: 'https://ledger-nas.985251.xyz',
   );
 
-  // Keep native update delivery on the already deployed public origin while
-  // all account and ledger traffic moves to the NAS primary.
+  // Keep update discovery on the same NAS primary as account and ledger APIs.
   static const updateBaseUrl = String.fromEnvironment(
     'NEO_LEDGER_UPDATE_BASE_URL',
-    defaultValue: 'https://ledger.985251.xyz',
+    defaultValue: defaultBaseUrl,
   );
 
   static const legacyBaseUrl = 'https://ledger.eyeme.online';

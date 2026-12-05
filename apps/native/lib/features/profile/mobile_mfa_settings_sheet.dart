@@ -176,29 +176,68 @@ class _MobileMfaSettingsSheetState extends State<MobileMfaSettingsSheet> {
           child: ListView(
             shrinkWrap: true,
             children: [
-              Text('二次验证', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 6),
+              Text(
+                '账户防护',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: colorScheme.primary,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.2,
+                    ),
+              ),
+              const SizedBox(height: 3),
+              Text('二次验证', style: Theme.of(context).textTheme.headlineSmall),
+              const SizedBox(height: 5),
               Text(
                 '使用验证器应用保护账号。设置密钥和恢复码只在此页面临时显示。',
                 style: TextStyle(color: colorScheme.onSurfaceVariant),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               if (_loading)
                 const Center(child: CircularProgressIndicator())
               else ...[
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(
-                    _enabled ? Icons.verified_user : Icons.shield_outlined,
-                    color: _enabled ? colorScheme.primary : null,
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
                   ),
-                  title: Text(_enabled ? '二次验证已开启' : '二次验证未开启'),
-                  subtitle: Text(
-                    _enabled
-                        ? '剩余恢复码：$_recoveryCodesRemaining'
-                        : '使用 TOTP 验证器应用生成动态验证码',
+                  decoration: BoxDecoration(
+                    color: colorScheme.surfaceContainerLow,
+                    border: Border.all(
+                      color: colorScheme.outlineVariant.withValues(alpha: .65),
+                    ),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: colorScheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      child: Icon(
+                        _enabled
+                            ? Icons.verified_user_rounded
+                            : Icons.shield_outlined,
+                        color: colorScheme.onPrimaryContainer,
+                      ),
+                    ),
+                    title: Text(
+                      _enabled ? '二次验证已开启' : '二次验证未开启',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(
+                        _enabled
+                            ? '剩余恢复码：$_recoveryCodesRemaining'
+                            : '使用 TOTP 验证器应用生成动态验证码',
+                      ),
+                    ),
                   ),
                 ),
+                const SizedBox(height: 10),
                 if (!_enabled && _secret == null)
                   FilledButton.icon(
                     onPressed: _busy ? null : _beginSetup,
@@ -206,52 +245,94 @@ class _MobileMfaSettingsSheetState extends State<MobileMfaSettingsSheet> {
                     label: const Text('开始设置'),
                   ),
                 if (_secret case final secret?) ...[
-                  const SizedBox(height: 8),
-                  const Text(
-                    '在验证器应用中添加账号，并手动输入以下密钥：',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 8),
-                  SelectableText(
-                    secret,
-                    style: Theme.of(context).textTheme.titleMedium
-                        ?.copyWith(fontFamily: 'monospace', letterSpacing: 1.2),
-                  ),
-                  if (_uri != null) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      '也可在验证器中使用 URI：',
-                      style: TextStyle(color: colorScheme.onSurfaceVariant),
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: colorScheme.surfaceContainerLow,
+                      border: Border.all(color: colorScheme.outlineVariant),
+                      borderRadius: BorderRadius.circular(16),
                     ),
-                    SelectableText(_uri!),
-                  ],
-                  const SizedBox(height: 12),
-                  _codeField(),
-                  const SizedBox(height: 8),
-                  FilledButton(
-                    onPressed: _busy || _code.text.trim().length != 6
-                        ? null
-                        : _enable,
-                    child: const Text('验证并开启'),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text(
+                          '连接验证器',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          '在验证器应用中添加账号，并手动输入以下密钥：',
+                        ),
+                        const SizedBox(height: 10),
+                        SelectableText(
+                          secret,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(
+                                fontFamily: 'monospace',
+                                letterSpacing: 1.2,
+                              ),
+                        ),
+                        if (_uri != null) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            '也可在验证器中使用 URI：',
+                            style: TextStyle(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          SelectableText(_uri!),
+                        ],
+                        const SizedBox(height: 14),
+                        _codeField(),
+                        const SizedBox(height: 8),
+                        FilledButton(
+                          onPressed: _busy || _code.text.trim().length != 6
+                              ? null
+                              : _enable,
+                          child: const Text('验证并开启'),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
                 if (_enabled) ...[
-                  const SizedBox(height: 8),
-                  _codeField(),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: _busy || _code.text.trim().length != 6
-                        ? null
-                        : _regenerateRecoveryCodes,
-                    icon: const Icon(Icons.refresh_rounded),
-                    label: const Text('重新生成恢复码'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: _busy || _code.text.trim().length != 6
-                        ? null
-                        : _disable,
-                    icon: const Icon(Icons.no_encryption_outlined),
-                    label: const Text('关闭二次验证'),
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: colorScheme.surfaceContainerLow,
+                      border: Border.all(color: colorScheme.outlineVariant),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text(
+                          '管理二次验证',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 10),
+                        _codeField(),
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed:
+                              _busy || _code.text.trim().length != 6
+                                  ? null
+                                  : _regenerateRecoveryCodes,
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: const Text('重新生成恢复码'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed:
+                              _busy || _code.text.trim().length != 6
+                                  ? null
+                                  : _disable,
+                          icon: const Icon(Icons.no_encryption_outlined),
+                          label: const Text('关闭二次验证'),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
                 if (_recoveryCodes.isNotEmpty) ...[

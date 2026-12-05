@@ -1,0 +1,27 @@
+services:
+  neo-ledger:
+    image: neo-ledger-nas-node:${NEO_LEDGER_RELEASE:-candidate}
+    build:
+      context: ../..
+      dockerfile: deploy/nas/Dockerfile.node
+    container_name: neo-ledger-nas
+    init: true
+    restart: unless-stopped
+    ports:
+      - "3001:3000"
+    env_file:
+      - ../../.env
+    environment:
+      NEO_DB_PATH: /app/.wrangler/state/v3/d1/miniflare-D1DatabaseObject/faaf2b0445ab934c3aac48ddf0cdfade8f9bac050be98993748742cdd2cb05fb.sqlite
+      NEO_DB_ALLOW_INIT: ${NEO_DB_ALLOW_INIT:-0}
+    volumes:
+      - ../../data:/app/.wrangler
+      - ../../backup:/app/backup
+      - ../../config:/app/config:ro
+      - ../../secrets:/app/secrets:ro
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

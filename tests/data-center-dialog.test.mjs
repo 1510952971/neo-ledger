@@ -17,7 +17,7 @@ test("data center dialog keeps destructive and secret workflows behind callbacks
   for (const text of ["恢复 JSON 备份", "回滚到此版本", "开启屏幕隐私锁"]) {
     assert.match(dialog, new RegExp(text, "u"));
   }
-  for (const component of ["BillImportSection", "NearbySyncSection", "WebdavSyncSection", "QuickSyncSection"]) {
+  for (const component of ["BillImportSection", "QuickSyncSection"]) {
     assert.match(dialog, new RegExp(`<${component}\\b`, "u"));
   }
   assert.match(dialog, /onRestoreFile: \(file: File \| undefined\)/u);

@@ -1,3 +1,11 @@
+# Data safety rules and when they apply
+
+The rules in this file become mandatory only after the user explicitly declares
+that Neo Ledger is in formal production operation. The user alone determines
+when that declaration is made. Until then, the service is pre-production and
+test data does not need to be preserved; rebuilding or resetting test data is
+allowed when needed to stabilize and validate the product.
+
 # Mandatory data safety rules
 
 These rules apply to every change, build, deployment, migration, restore, and

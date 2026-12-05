@@ -1,4 +1,4 @@
-const CACHE = "neo-ledger-shell-v6-20260712";
+const CACHE = "neo-ledger-shell-v8-20261205";
 const SHELL = ["/", "/manifest.webmanifest", "/favicon.svg"];
 
 self.addEventListener("install", (event) => {

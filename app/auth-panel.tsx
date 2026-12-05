@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { fetchClientJson } from "./client-api.ts";
 import { passwordStrengthHint } from "./auth-core.js";
+import { maskEmail } from "./email-code-core.js";
 
 export type ClientAuthUser = {
   username: string;
@@ -42,6 +43,8 @@ export function AuthPanel({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [codeNotice, setCodeNotice] = useState("");
+  const [emailNotice, setEmailNotice] = useState("");
   const [mailerReady, setMailerReady] = useState<boolean | null>(null);
   const [codeCooldown, setCodeCooldown] = useState(0);
   const [codeSending, setCodeSending] = useState(false);
@@ -56,9 +59,6 @@ export function AuthPanel({
   const [sessionList, setSessionList] = useState<Array<{ id: string; displayName: string; userAgent: string | null; lastUsedAt: string; current: boolean }>>([]);
   const [passkeys, setPasskeys] = useState<Array<{ id: string; label: string; deviceType: string; backedUp: boolean; createdAt: string; lastUsedAt: string | null }>>([]);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [generatedInvite, setGeneratedInvite] = useState("");
-  const [generatedInviteExpiry, setGeneratedInviteExpiry] = useState("");
-  const [inviteTargetEmail, setInviteTargetEmail] = useState("");
   const deleteFormRef = useRef<HTMLFormElement>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const avatarUrl = user?.avatarUrl ?? null;
@@ -127,7 +127,6 @@ export function AuthPanel({
   async function requestCode(
     purpose: "register" | "bind" | "reset",
     email: string,
-    inviteCode?: string,
   ) {
     if (!email) {
       setError("请先填写邮箱地址");
@@ -136,17 +135,20 @@ export function AuthPanel({
     setCodeSending(true);
     setError("");
     setNotice("");
+    setCodeNotice("");
     try {
       const { response, data } = await fetchClientJson<{ error?: string }>("/api/auth/email-code", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, purpose, ...(purpose === "register" ? { inviteCode } : {}) }),
+        body: JSON.stringify({ email, purpose }),
       });
       if (!response.ok) throw new Error(data?.error || "验证码发送失败");
       setCodeCooldown(60);
-      setNotice("验证码已发送，10 分钟内有效，记得看看垃圾邮件箱");
+      setCodeNotice(`验证码邮件已发送至 ${maskEmail(email)}，10 分钟内有效。请查看收件箱和垃圾邮件箱。`);
     } catch (codeError) {
-      setError(codeError instanceof Error ? codeError.message : "验证码发送失败");
+      const message = codeError instanceof Error ? codeError.message : "验证码发送失败";
+      setError(message);
+      setCodeNotice("");
     } finally {
       setCodeSending(false);
     }
@@ -154,41 +156,41 @@ export function AuthPanel({
 
   function codeField(purpose: "register" | "bind" | "reset", formId: string) {
     return (
-      <label className="auth-code-field">
-        <span>邮箱验证码</span>
-        <div className="auth-code-row">
-          <input
-            name="code"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            pattern="[0-9]{6}"
-            maxLength={6}
-            required
-            placeholder="6 位数字"
-          />
-          <button
-            type="button"
-            className="auth-code-send"
-            disabled={codeSending || codeCooldown > 0}
-            onClick={() => {
-              const form = document.getElementById(formId) as HTMLFormElement | null;
-              const email = String(
-                new FormData(form ?? undefined).get("email") ?? "",
-              ).trim();
-              const inviteCode = String(
-                new FormData(form ?? undefined).get("inviteCode") ?? "",
-              ).trim();
-              void requestCode(purpose, email, inviteCode);
-            }}
-          >
-            {codeCooldown > 0
-              ? `${codeCooldown} 秒后重发`
-              : codeSending
-                ? "发送中…"
-                : "获取验证码"}
-          </button>
-        </div>
-      </label>
+      <>
+        <label className="auth-code-field">
+          <span>邮箱验证码</span>
+          <div className="auth-code-row">
+            <input
+              name="code"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]{6}"
+              maxLength={6}
+              required
+              placeholder="6 位数字"
+            />
+            <button
+              type="button"
+              className="auth-code-send"
+              disabled={codeSending || codeCooldown > 0}
+              onClick={() => {
+                const form = document.getElementById(formId) as HTMLFormElement | null;
+                const email = String(
+                  new FormData(form ?? undefined).get("email") ?? "",
+                ).trim();
+                void requestCode(purpose, email);
+              }}
+            >
+              {codeCooldown > 0
+                ? `${codeCooldown} 秒后重发`
+                : codeSending
+                  ? "发送中…"
+                  : "获取验证码"}
+            </button>
+          </div>
+        </label>
+        {codeNotice && <p className="auth-success auth-inline-status" role="status" aria-live="polite">{codeNotice}</p>}
+      </>
     );
   }
 
@@ -266,6 +268,7 @@ export function AuthPanel({
     setPending(true);
     setError("");
     setNotice("");
+    setEmailNotice("");
     const form = new FormData(event.currentTarget);
     if (
       !status.passwordEnabled &&
@@ -293,35 +296,10 @@ export function AuthPanel({
         passwordEnabled: true,
         user: { email: data?.email ?? null },
       }));
-      setNotice(status.user?.email ? "邮箱已更新" : "邮箱绑定成功，现在可以用邮箱登录");
+      setEmailNotice(status.user?.email ? "邮箱已更新并验证成功，现在可以使用新邮箱登录。" : "邮箱已验证并绑定成功，现在可以使用该邮箱登录和找回密码。");
+      setNotice("");
     } catch (bindError) {
       setError(bindError instanceof Error ? bindError.message : "绑定邮箱失败");
-    } finally {
-      setPending(false);
-    }
-  }
-
-  async function createRegistrationInvite() {
-    setPending(true);
-    setError("");
-    setNotice("");
-    setGeneratedInvite("");
-    try {
-      const { response, data } = await fetchClientJson<{
-        error?: string;
-        code?: string;
-        expiresAt?: string;
-      }>("/api/auth/invites", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: inviteTargetEmail }),
-      });
-      if (!response.ok || !data?.code)
-        throw new Error(data?.error || "生成邀请码失败");
-      setGeneratedInvite(data.code);
-      setGeneratedInviteExpiry(data.expiresAt ?? "");
-    } catch (inviteError) {
-      setError(inviteError instanceof Error ? inviteError.message : "生成邀请码失败");
     } finally {
       setPending(false);
     }
@@ -824,7 +802,7 @@ export function AuthPanel({
             </div>
           )}
         </div>
-        <p className="eyebrow">ACCOUNT PROFILE</p>
+        <p className="eyebrow">账号资料</p>
         <h2>{user.displayName}</h2>
         <p className="auth-username">{user.username}</p>
         {user.provider === "local" && (
@@ -886,9 +864,10 @@ export function AuthPanel({
               <button className="auth-email-submit" disabled={pending}>
                 {status.user?.email ? "更换邮箱" : "绑定邮箱"}
               </button>
+              {emailNotice && <p className="auth-success auth-inline-status" role="status" aria-live="polite">{emailNotice}</p>}
               </form>
             <section className="auth-security-section" aria-labelledby="auth-security-title">
-              <p className="eyebrow" id="auth-security-title">LOGIN SECURITY</p>
+              <p className="eyebrow" id="auth-security-title">登录安全</p>
               <h3>{status.mfaEnabled ? "二次验证已开启" : "增强登录安全"}</h3>
               <p>二次验证使用验证器应用生成的一次性验证码，不会把密钥发送给第三方。</p>
               {!status.mfaEnabled && !mfaSetup && (
@@ -944,31 +923,6 @@ export function AuthPanel({
                 </div>
                 {sessionList.length > 0 && <ul>{sessionList.map((item) => <li key={item.id}>{item.current ? "当前设备" : item.displayName} · 最近使用 {new Date(item.lastUsedAt).toLocaleString("zh-CN")}</li>)}</ul>}
               </div>
-            </section>
-            <section className="auth-security-section" aria-labelledby="registration-invite-title">
-              <p className="eyebrow" id="registration-invite-title">INVITE REGISTRATION</p>
-              <h3>邀请注册</h3>
-              <p>邀请码绑定受邀邮箱，7 天内有效且只能使用一次。只有通过邀请码校验后，系统才会向该邮箱发送注册验证码。</p>
-              <label>
-                <span>受邀人的邮箱</span>
-                <input
-                  type="email"
-                  autoComplete="off"
-                  value={inviteTargetEmail}
-                  onChange={(event) => setInviteTargetEmail(event.target.value.trim())}
-                  placeholder="invitee@example.com"
-                />
-              </label>
-              <button type="button" onClick={() => void createRegistrationInvite()} disabled={pending || !inviteTargetEmail.includes("@")}>生成一次性邀请码</button>
-              {generatedInvite && (
-                <div className="mfa-setup" role="status">
-                  <strong>请立即复制并保存；离开此页面后无法再次查看</strong>
-                  <code>{generatedInvite}</code>
-                  <p>有效期至 {new Date(generatedInviteExpiry).toLocaleString("zh-CN")}</p>
-                  <button type="button" onClick={() => void navigator.clipboard.writeText(generatedInvite).then(() => setNotice("邀请码已复制"), () => setError("复制失败，请手动复制邀请码"))}>复制邀请码</button>
-                  <button type="button" onClick={() => setGeneratedInvite("")}>我已保存</button>
-                </div>
-              )}
             </section>
             <div className="auth-divider"><span>第三方账号</span></div>
             {oauthButtons(true)}
@@ -1040,8 +994,8 @@ export function AuthPanel({
 
   return (
     <section className="auth-panel">
-      <p className="eyebrow">ACCOUNT ACCESS</p>
-      <h1>账户号</h1>
+      <p className="eyebrow">账号访问</p>
+      <h1>账号登录与注册</h1>
       <aside className={`auth-instance-notice ${serviceIsPrimary === false ? "separate" : "primary"}`} aria-live="polite">
         <strong>当前数据服务：{serviceHost(status.serviceOrigin)}</strong>
         {serviceIsPrimary === false ? (
@@ -1079,23 +1033,6 @@ export function AuthPanel({
         </button>
       </div>
       <form onSubmit={submit} className="auth-form" id="auth-main-form">
-        {mode === "register" && (
-          <>
-            <label>
-              <span>邀请码（一次性，7 天内有效）</span>
-              <input
-                name="inviteCode"
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                minLength={32}
-                maxLength={128}
-                required
-                placeholder="请向邀请人获取邀请码"
-              />
-            </label>
-          </>
-        )}
         {mode === "register" && (
           <label>
             <span>显示名称</span>

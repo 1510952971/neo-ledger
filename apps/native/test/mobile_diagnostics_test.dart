@@ -36,8 +36,8 @@ void main() {
       );
     }
 
-    expect(diagnostics.length, 2);
+    expect(diagnostics.failureCount, 2);
     diagnostics.clear();
-    expect(diagnostics.length, 0);
+    expect(diagnostics.failureCount, 0);
   });
 }
