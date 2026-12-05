@@ -3,20 +3,19 @@
 import { useEffect, useRef } from "react";
 import { DEFAULT_CLIENT_RESPONSE_BYTES, fetchClientJson } from "./client-api.ts";
 
-type TransactionRevisionResponse = {
+type LedgerRevisionResponse = {
   revision?: string;
-  updatedAt?: string;
 };
 
-function transactionMarker(data: TransactionRevisionResponse | null) {
-  return JSON.stringify([data?.revision ?? "0", data?.updatedAt ?? ""]);
+function ledgerMarker(data: LedgerRevisionResponse | null) {
+  return data?.revision ?? "0";
 }
 
 /**
- * Watches the server-side ledger revision so every insert, edit and delete
- * made by another device refreshes the desktop UI without a manual refresh.
+ * Watches the shared ledger revision so changes to any tracked ledger data
+ * made by another device refresh the desktop UI without a manual refresh.
  */
-export function useTransactionLiveSync({
+export function useLedgerLiveSync({
   ledgerId,
   enabled = true,
   onChanged,
@@ -43,13 +42,13 @@ export function useTransactionLiveSync({
         const params = new URLSearchParams({
           ledger: String(ledgerId),
         });
-        const { response, data } = await fetchClientJson<TransactionRevisionResponse>(
-          `/api/transactions/revision?${params.toString()}`,
+        const { response, data } = await fetchClientJson<LedgerRevisionResponse>(
+          `/api/sync/revision?${params.toString()}`,
           { cache: "no-store" },
           DEFAULT_CLIENT_RESPONSE_BYTES,
         );
         if (!response.ok || cancelled) return;
-        const marker = transactionMarker(data);
+        const marker = ledgerMarker(data);
         if (markerRef.current === null) {
           markerRef.current = marker;
         } else if (marker !== markerRef.current) {

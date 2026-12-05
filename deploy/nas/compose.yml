@@ -4,9 +4,10 @@ services:
     build:
       context: ../..
     container_name: neo-ledger-nas
+    init: true
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "3001:3000"
     env_file:
       - ../../.env
     volumes:
@@ -14,3 +15,9 @@ services:
       - ../../backup:/app/backup
       - ../../config:/app/config:ro
       - ../../secrets:/app/secrets:ro
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -45,7 +45,6 @@ function isPrivateNetworkHost(hostname: string) {
 function limitFor(pathname: string, method: string) {
   if (pathname === "/api/data/restore") return 3;
   if (pathname === "/api/bill-import") return method === "POST" ? 10 : 5;
-  if (pathname === "/api/webdav-sync") return 10;
   if (
     method === "POST" &&
     (pathname === "/api/external/quick-sync" ||

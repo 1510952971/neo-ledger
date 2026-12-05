@@ -23,7 +23,6 @@
     "WECHAT_APP_SECRET": "",
     "ALIPAY_APP_ID": "",
     "ALIPAY_PRIVATE_KEY": "",
-    "ALIPAY_PUBLIC_KEY": "",
-    "NEO_WEBDAV_ALLOWED_HOSTS": ""
+    "ALIPAY_PUBLIC_KEY": ""
   }
 }

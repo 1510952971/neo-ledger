@@ -9,7 +9,6 @@ const clientModules = [
   "app/app-update-control.ts",
   "app/restore-actions.ts",
   "app/ai-chat-state.ts",
-  "app/nearby-actions.ts",
   "app/notification-actions.ts",
   "app/reconciliation-actions.ts",
 ];
@@ -26,7 +25,6 @@ test("client financial/auth modules keep one bounded JSON response boundary", as
 
 test("the main ledger page has no unbounded browser fetch escape hatch", async () => {
   const source = await readFile(new URL("../app/ledger-app.tsx", import.meta.url), "utf8");
-  assert.match(source, /fetchClientText/u);
   assert.doesNotMatch(source, /\bfetch\s*\(/u);
 });
 
@@ -57,16 +55,14 @@ test("SSR planning and account collections reuse the server-side hard limits", a
   }
 });
 
-test("browser auth, notification and nearby flows keep API calls behind the shared boundary", async () => {
-  const files = ["app/auth-panel.tsx", "app/notification-actions.ts", "app/nearby-actions.ts"];
+test("browser auth and notification flows keep API calls behind the shared boundary", async () => {
+  const files = ["app/auth-panel.tsx", "app/notification-actions.ts"];
   for (const file of files) {
     const source = await readFile(new URL("../" + file, import.meta.url), "utf8");
     assert.match(source, /fetchClientJson/u, "must use the bounded client reader: " + file);
     assert.doesNotMatch(source, /\bfetch\s*\(/u, "must not issue an unbounded browser API request: " + file);
     assert.doesNotMatch(source, /response\.json\(\)/u, "must not parse responses without a size limit: " + file);
   }
-  const state = await readFile(new URL("../app/nearby-sync-state.ts", import.meta.url), "utf8");
-  assert.doesNotMatch(state, /response\.json\(\)/u);
   const notificationState = await readFile(new URL("../app/notification-center-state.ts", import.meta.url), "utf8");
   assert.doesNotMatch(notificationState, /fetchClientJson/u);
   const restoreState = await readFile(new URL("../app/data-center-restore-state.ts", import.meta.url), "utf8");

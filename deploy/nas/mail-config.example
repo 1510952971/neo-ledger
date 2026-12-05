@@ -1,0 +1,5 @@
+# Copy this file to the NAS project root as .neo-ledger-mail.env.
+# Enter the existing Resend API key and a sender address verified in Resend.
+# Keep the real file outside source archives and Git.
+RESEND_API_KEY=
+MAIL_FROM="Neo Ledger <noreply@mail.985251.xyz>"

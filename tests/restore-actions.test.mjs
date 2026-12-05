@@ -3,7 +3,6 @@ import test from "node:test";
 import {
   loadRestoreSnapshots,
   restoreBackupPayload,
-  restoreSnapshotData,
   restoreSavedSnapshot,
 } from "../app/restore-actions.ts";
 
@@ -43,15 +42,5 @@ test("saved snapshot restore action sends only the selected snapshot id", async 
     restoreSnapshotId: "snapshot-7",
   });
   assert.equal(request.calls[0].init.headers.get("X-Restore-Plan-Checksum"), "b".repeat(64));
-  assert.equal(request.calls[0].maxBytes, 50 * 1024 * 1024);
-});
-
-test("merged snapshot restore action sends the complete merged document", async () => {
-  const request = requestStub();
-  await restoreSnapshotData({ snapshot: { version: 30, ledgers: [{ id: 1 }] }, request });
-  assert.deepEqual(JSON.parse(request.calls[0].init.body), {
-    version: 30,
-    ledgers: [{ id: 1 }],
-  });
   assert.equal(request.calls[0].maxBytes, 50 * 1024 * 1024);
 });

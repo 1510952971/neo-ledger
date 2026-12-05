@@ -66,14 +66,10 @@ export function evaluateDeploymentSecurity(config: RuntimeConfig, requestUrl?: s
   }
 
   const allowedHosts = hostAllowlist(config);
-  const webdavHosts = hostAllowlist(config, "NEO_WEBDAV_ALLOWED_HOSTS");
   const invalidAllowedHost = allowedHosts.find((host) => !validHostname(host));
-  const invalidWebdavHost = webdavHosts.find((host) => !validHostname(host));
   const bindHost = bindHostForConfig(config, mode);
   if (invalidAllowedHost)
     blocking.push({ code: "invalid_allowed_host", message: "NEO_ALLOWED_HOSTS 只能包含逗号分隔的主机名" });
-  if (invalidWebdavHost)
-    blocking.push({ code: "invalid_webdav_host", message: "NEO_WEBDAV_ALLOWED_HOSTS 只能包含逗号分隔的主机名" });
   if (
     mode === "local" &&
     !enabled(config, "NEO_ENABLE_LAN") &&
@@ -101,9 +97,6 @@ export function evaluateDeploymentSecurity(config: RuntimeConfig, requestUrl?: s
       blocking.push({ code: "hsts_required", message: "cloud 模式必须启用 NEO_HSTS" });
     if (!allowedHosts.length)
       blocking.push({ code: "host_allowlist_required", message: "cloud 模式必须配置 NEO_ALLOWED_HOSTS" });
-    if (!webdavHosts.length)
-      blocking.push({ code: "backup_allowlist_required", message: "cloud 模式必须配置 WebDAV 备份主机白名单" });
-
     const publicOrigin = value(config, "AUTH_PUBLIC_ORIGIN");
     try {
       const origin = new URL(publicOrigin);

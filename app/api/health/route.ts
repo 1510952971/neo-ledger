@@ -18,17 +18,30 @@ export async function GET(request: Request) {
   );
   let database: "ok" | "failed" = "failed";
   let schemaVersion: string | null = null;
+  let databasePhase: "ensure" | "connect" | "schema" = "ensure";
   try {
     await ensureDb();
+    databasePhase = "connect";
     const db = getDbBinding();
     await db.prepare("SELECT 1 AS ready").first<{ ready: number }>();
+    databasePhase = "schema";
     const row = await db
       .prepare("SELECT value FROM app_meta WHERE key='schema_version'")
       .first<{ value: string }>();
     schemaVersion = row?.value ?? null;
     database = schemaVersion === DB_SCHEMA_VERSION ? "ok" : "failed";
+    if (database === "failed") {
+      console.error("health schema version mismatch", {
+        requestId,
+        expected: DB_SCHEMA_VERSION,
+        actual: schemaVersion,
+      });
+    }
   } catch {
     database = "failed";
+    // Keep the public probe minimal while making failures diagnosable in
+    // server logs. Never log SQL, bindings, account identifiers, or data.
+    console.error("health database check failed", { requestId, phase: databasePhase });
   }
   const ready = deployment.secure && database === "ok";
   return NextResponse.json(

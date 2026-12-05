@@ -6,7 +6,6 @@ const cloudConfig = {
   DEPLOYMENT_MODE: "cloud",
   NEO_HSTS: "true",
   NEO_ALLOWED_HOSTS: "ledger.example.com",
-  NEO_WEBDAV_ALLOWED_HOSTS: "dav.example.com",
   AUTH_PUBLIC_ORIGIN: "https://ledger.example.com",
   RESEND_API_KEY: "test-key",
   MAIL_FROM: "Neo Ledger <no-reply@example.com>",
@@ -26,7 +25,6 @@ test("cloud deployment fails closed when every required boundary is missing", ()
     new Set([
       "hsts_required",
       "host_allowlist_required",
-      "backup_allowlist_required",
       "public_origin_required",
       "mail_required",
       "https_required",
@@ -58,15 +56,13 @@ test("self-hosted deployments expose actionable HTTPS warnings without blocking 
   );
 });
 
-test("invalid modes, wildcard hosts and URL-shaped allowlist entries are rejected", () => {
+test("invalid modes and wildcard hosts are rejected", () => {
   assert.equal(evaluateDeploymentSecurity({ DEPLOYMENT_MODE: "production" }).secure, false);
   const malformed = evaluateDeploymentSecurity({
     ...cloudConfig,
     NEO_ALLOWED_HOSTS: "*.example.com",
-    NEO_WEBDAV_ALLOWED_HOSTS: "https://dav.example.com/path",
   });
   assert.ok(malformed.blocking.some((issue) => issue.code === "invalid_allowed_host"));
-  assert.ok(malformed.blocking.some((issue) => issue.code === "invalid_webdav_host"));
 });
 
 test("local mode binds to loopback unless LAN exposure is explicitly enabled", () => {

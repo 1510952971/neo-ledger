@@ -1,5 +1,7 @@
 # Neo Ledger 跨平台产品化与统一发布计划
 
+> 当前同步路径说明（2026-11-24）：本文件保留历史产品计划。WebDAV 与附近/P2P 快照同步已退出当前产品路径；设备共账使用同一服务 API，NAS 是唯一业务写入库，OCI 仅保存加密版本快照。本文中的旧功能表和里程碑不作为现行同步/部署指令。
+
 > 目标：将当前完整 Web 账本产品，落地为 Windows、Android、iOS/iPadOS、Android 平板和 Web/NAS 多端一致的正式产品。所有客户端共享同一账本数据、同步协议、权限模型和发布版本，但遵守各操作系统允许的能力边界。
 
 移动端从 Native `1.4.0` 开始的逐阶段功能、验收标准和发布门槛，见 [`MOBILE_APP_PRODUCTIZATION_PLAN.md`](./MOBILE_APP_PRODUCTIZATION_PLAN.md)。

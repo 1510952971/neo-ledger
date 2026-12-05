@@ -1,8 +1,10 @@
 # Neo Ledger 极空间主站部署包
 
-用户已指定 **极空间 NAS 为主数据，OCI 为备份和恢复端**。NAS 与 OCI 账号库仍然独立；OCI 只接收 NAS 推来的加密数据库快照，不参与日常记账。手机、电脑和网页需连接同一个 NAS HTTPS 地址，才能共享 NAS 主账本。
+用户已指定 **极空间 NAS 为唯一主数据，OCI 仅存加密备份并用于灾难恢复**。NAS 与 OCI 账号库仍然独立；OCI 不参与日常记账。要共享 NAS 主账本，手机、电脑和网页必须指向同一个 NAS HTTPS 服务地址。
 
-邀请注册已合并，OCI 已部署；NAS 仍在旧版本。OCI 加密备份接收 API 已部署并可认证查询，但尚无 NAS 快照，sidecar 和恢复演练尚未在 NAS 实机验收。阶段和门槛见 [NAS 主数据与 OCI 灾备备份方案](../../docs/NAS_PRIMARY_OCI_BACKUP_PLAN.md)。现有 `nas.985251.xyz` 已用于 SafeVault，不可覆盖；`ledger.985251.xyz` 保持 OCI 入口。
+**现场状态（2026-11-30）：** NAS 主 `neo-ledger` 容器保持运行，独立 `neo-ledger-backup-agent` sidecar 已更新到 `neo-ledger-backup-agent:nas-primary-20261130-r2` 并成功上传一份加密快照。代理随后从 OCI 下载、校验并解密出隔离恢复候选；候选包含 3 个账本、0 个注册用户，尚未做隔离应用实例启动演练，也没有恢复到 NAS 主库。手机当前显示的地址 `https://ledger.985251.xyz` 属于 OCI；NAS 独立地址为 `https://ledger-nas.985251.xyz`。账号与账本归属尚未完成核对，因此不能宣称手机与 NAS 共用数据，也不能把候选库覆盖到主库。完整记录见 [NAS 主数据与 OCI 灾备备份方案](../../docs/NAS_PRIMARY_OCI_BACKUP_PLAN.md)。
+
+已部署镜像包：`release-artifacts/nas-upload/neo-ledger-backup-agent-nas-primary-20261130-r2-amd64.tar`。独立 sidecar Compose 只读挂载现有 `data`，仅写入 `backup/nas-to-oci`；不要用它替换主 Neo Ledger Compose。活动项目的完整运行配置及挂载应以 NAS Docker Compose 页面为准。
 
 ## 部署规则
 
@@ -11,6 +13,12 @@
 3. 也可在 SSH 已安全配置且 NAS 和部署电脑网络可达时，使用下面的 SSH/SCP 自动部署命令。
 4. NAS 是唯一写入端；OCI 只保存加密备份。禁止双主、直接复制运行中的 SQLite 文件或自动覆盖 NAS 主数据。
 5. 每日 NAS→OCI 备份与恢复需按 [NAS 主数据与 OCI 灾备备份方案](../../docs/NAS_PRIMARY_OCI_BACKUP_PLAN.md) 实现并通过隔离演练后，才能切换原生客户端默认地址。
+
+## 邮箱注册与找回密码
+
+注册使用邮箱验证码，不需要邀请码；找回密码也通过同一 Resend 发信通道发送验证码。当前 NAS Compose 从项目根目录的 `.neo-ledger-mail.env` 读取 `RESEND_API_KEY` 和 `MAIL_FROM`，并允许该文件暂时缺失以免阻断其他服务。配置缺失时邮件接口会返回 `configured:false`，注册邮件和密码找回都会明确提示邮件服务未配置。
+
+首次配置时，把 `deploy/nas/mail-config.example` 复制到 NAS 项目根目录并命名为 `.neo-ledger-mail.env`，填写已有 Resend API Key 和 Resend 已验证的发件地址。不要把真实文件上传进源码包、提交 Git 或粘贴到聊天；配置变更后重建/重启 Neo Ledger 容器，再检查 `/api/auth/email-code` 返回 `configured:true`，并分别验证注册验证码和密码找回邮件能送达。
 
 ## 启用 NAS→OCI 加密备份
 

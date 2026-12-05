@@ -32,7 +32,6 @@ const auth = await import("../../app/api/auth/route.ts");
 const authLib = await import("../../app/auth.ts");
 const ledgers = await import("../../app/api/ledgers/route.ts");
 const accounts = await import("../../app/api/accounts/route.ts");
-const webdav = await import("../../app/api/webdav-sync/route.ts");
 const billImport = await import("../../app/api/bill-import/route.ts");
 const prefs = await import("../../app/api/preferences/route.ts");
 const sessionsApi = await import("../../app/api/security/sessions/route.ts");
@@ -529,78 +528,7 @@ describe("账号头像");
   check("OAuth 注销后账号被停用", oauthDeleted[0]?.disabled === 1, JSON.stringify(oauthDeleted));
 }
 
-describe("WebDAV 同步安全");
-r = await call(webdav, "POST", "/api/webdav-sync", { body: { action: "download", url: "https://dav.example.com/backup", username: "u", password: "p" } });
-check("未登录WebDAV被拒(本次修复)", r.status === 401, `${r.status} ${r.text?.slice(0,100)}`);
-r = await call(webdav, "POST", "/api/webdav-sync", { cookie: cookie2, body: { action: "download", url: "http://dav.example.com/backup", username: "u", password: "p" } });
-check("HTTP明文地址被拒", r.status === 400 && (r.json?.error||"").includes("HTTPS"), `${r.status} ${r.text?.slice(0,120)}`);
-r = await call(webdav, "POST", "/api/webdav-sync", { cookie: cookie2, body: { action: "upload", url: "https://dav.example.com/x", username: "u", password: "p", payload: "" } });
-check("空备份上传被拒", r.status === 400 && (r.json?.error||"").includes("为空"), `${r.status} ${r.text?.slice(0,120)}`);
-r = await call(webdav, "POST", "/api/webdav-sync", { cookie: cookie2, body: { action: "download", url: "https://dav.example.com/backup", username: "u".repeat(257), password: "p" } });
-check("WebDAV 凭据字段超过上限被拒", r.status === 400 && (r.json?.error || "").includes("用户名"), `${r.status} ${r.text?.slice(0,120)}`);
-r = await call(webdav, "POST", "/api/webdav-sync", { cookie: cookie2, body: { action: "download", url: "https://dav.example.com/backup", username: "u\n", password: "p" } });
-check("WebDAV 凭据控制字符被拒", r.status === 400 && (r.json?.error || "").includes("用户名"), `${r.status} ${r.text?.slice(0,120)}`);
-{
-  const originalFetch = globalThis.fetch;
-  const requestWebdav = async (url) => {
-    const request = new Request("https://ledger.example.com/api/webdav-sync", { method: "POST", headers: { cookie: cookie2, "content-type": "application/json" }, body: JSON.stringify({ action: "download", url, username: "u", password: "p" }) });
-    const response = await webdav.POST(request);
-    return { status: response.status, text: await response.text() };
-  };
-  let calls = 0;
-  globalThis.fetch = async () => { calls += 1; return new Response("", { status: 200 }); };
-  const mapped = await requestWebdav("https://[::ffff:10.0.0.1]/backup");
-  check("IPv4-mapped IPv6 私网目标被拒", mapped.status === 400 && calls === 0, `${mapped.status} ${mapped.text}`);
-  globalThis.fetch = async () => new Response("", { status: 302, headers: { location: "https://evil.example.net/file" } });
-  const crossOrigin = await requestWebdav("https://dav.example.com/backup");
-  check("WebDAV 跨域重定向被拒", crossOrigin.status === 400 && crossOrigin.text.includes("跨域"), `${crossOrigin.status} ${crossOrigin.text}`);
-  let hop = 0;
-  globalThis.fetch = async () => hop++ === 0 ? new Response("", { status: 302, headers: { location: "/next" } }) : new Response("encrypted", { status: 200 });
-  const sameOrigin = await requestWebdav("https://dav.example.com/backup");
-  check("WebDAV 同域重定向逐跳校验后允许", sameOrigin.status === 200 && hop === 2, `${sameOrigin.status} ${sameOrigin.text}`);
-  globalThis.fetch = originalFetch;
-}
-{
-  const originalFetch = globalThis.fetch;
-  const requests = [];
-  globalThis.fetch = async (url, init = {}) => {
-    requests.push({ url: String(url), method: init.method || "GET", authorization: new Headers(init.headers).get("authorization") });
-    return init.method === "PUT"
-      ? new Response("", { status: 201 })
-      : new Response("encrypted-cloud-payload", { status: 200 });
-  };
-  r = await call(webdav, "POST", "/api/webdav-sync", { cookie: cookie2, body: { action: "upload", url: "https://dav.example.com/ledger", username: "peng", password: "app-pass", payload: "encrypted-cloud-payload" } });
-  check("WebDAV 加密备份真实上传", r.status === 200 && requests[0]?.method === "PUT" && requests[0]?.url.endsWith("/ledger/neo-ledger.e2ee.json"), `${r.status} ${JSON.stringify(requests)}`);
-  r = await call(webdav, "POST", "/api/webdav-sync", { cookie: cookie2, body: { action: "download", url: "https://dav.example.com/ledger", username: "peng", password: "app-pass" } });
-  check("WebDAV 加密备份真实下载", r.status === 200 && r.json?.payload === "encrypted-cloud-payload", `${r.status} ${r.text?.slice(0,120)}`);
-  check("WebDAV 使用应用密码认证", requests.every((item) => item.authorization?.startsWith("Basic ")), JSON.stringify(requests));
-  globalThis.fetch = originalFetch;
-}
-{
-  const originalFetch = globalThis.fetch;
-  const methods = [];
-  let uploadAttempts = 0;
-  globalThis.fetch = async (_url, init = {}) => {
-    const method = init.method || "GET";
-    methods.push(method);
-    if (method === "MKCOL") return new Response("", { status: 201 });
-    if (method === "PUT" && uploadAttempts++ === 0)
-      return new Response("", { status: 409 });
-    return new Response("", { status: 201 });
-  };
-  r = await call(webdav, "POST", "/api/webdav-sync", { cookie: cookie2, body: { action: "upload", url: "https://dav.example.com/NeoLedger", username: "peng", password: "app-pass", payload: "encrypted-cloud-payload" } });
-  check("WebDAV 首次同步自动创建文件夹", r.status === 200 && methods.join(",") === "PUT,MKCOL,PUT" && r.json?.fileUrl?.endsWith("/NeoLedger/neo-ledger.e2ee.json"), `${r.status} ${JSON.stringify({ methods, body: r.json })}`);
-  globalThis.fetch = originalFetch;
-}
-
 describe("请求体边界");
-{
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response("x", { status: 200, headers: { "content-length": String(51 * 1024 * 1024) } });
-  r = await call(webdav, "POST", "/api/webdav-sync", { cookie: cookie2, body: { action: "download", url: "https://dav.example.com/too-large", username: "u", password: "p" } });
-  check("WebDAV 超大响应被拒", r.status === 413, `${r.status} ${r.text?.slice(0,120)}`);
-  globalThis.fetch = originalFetch;
-}
 r = await call(restore, "POST", "/api/data/restore", {
   headers: { "content-length": String(51 * 1024 * 1024) },
   raw: "{}",

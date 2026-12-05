@@ -3,12 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const proxy = readFileSync("proxy.ts", "utf8");
-const protocolRoutes = [
+const boundedRoutes = [
   "app/api/offline-sync/route.ts",
-  "app/api/p2p/crdt/route.ts",
-  "app/api/p2p/discovery/route.ts",
-  "app/api/p2p/packages/route.ts",
-  "app/api/p2p/signals/route.ts",
 ];
 
 test("edge policy keeps protocol endpoints bounded even when the application is bypassed", () => {
@@ -30,7 +26,7 @@ test("edge rate-limit cleanup cannot erase auth or integration buckets", () => {
 });
 
 test("protocol routes retain application-layer body and error boundaries", () => {
-  for (const route of protocolRoutes) {
+  for (const route of boundedRoutes) {
     const source = readFileSync(route, "utf8");
     assert.match(source, /readJsonWithLimit/u, route);
     assert.match(source, /MAX_PROTOCOL_BODY_BYTES/u, route);

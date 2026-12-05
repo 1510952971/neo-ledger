@@ -18,7 +18,8 @@ import {
 
 export const DB_SCHEMA_VERSION = "42";
 const SCHEMA_VERSION = DB_SCHEMA_VERSION;
-let ensuredDbBinding: ReturnType<typeof getDbBinding> | null = null;
+const ensuredDbBindings = new WeakSet<object>();
+const ensureDbInFlight = new WeakMap<object, Promise<void>>();
 
 export const FX_TO_CNY = { CNY: 1, USD: 7.2, JPY: 0.0462, EUR: 7.85 } as const;
 
@@ -143,6 +144,8 @@ async function ensureLedgerSyncRevisions(binding: ReturnType<typeof getDbBinding
     "side_hustle_deductions",
     "achievements",
     "transaction_reconciliation",
+    "import_batches",
+    "transaction_delete_snapshots",
     "crdt_tombstones",
     "sync_tombstones",
   ];
@@ -181,6 +184,18 @@ async function ensureLedgerSyncRevisions(binding: ReturnType<typeof getDbBinding
   }
   statements.push(
     binding.prepare(
+      `CREATE TRIGGER IF NOT EXISTS budget_settings_sync_revision_insert AFTER INSERT ON budget_settings BEGIN ${bump("NEW.id")} END`,
+    ),
+    binding.prepare(
+      `CREATE TRIGGER IF NOT EXISTS budget_settings_sync_revision_update AFTER UPDATE ON budget_settings WHEN OLD.id=NEW.id BEGIN ${bump("NEW.id")} END`,
+    ),
+    binding.prepare(
+      `CREATE TRIGGER IF NOT EXISTS budget_settings_sync_revision_move AFTER UPDATE ON budget_settings WHEN OLD.id<>NEW.id BEGIN ${bump("OLD.id")} ${bump("NEW.id")} END`,
+    ),
+    binding.prepare(
+      `CREATE TRIGGER IF NOT EXISTS budget_settings_sync_revision_delete AFTER DELETE ON budget_settings BEGIN ${bump("OLD.id")} END`,
+    ),
+    binding.prepare(
       "CREATE TRIGGER IF NOT EXISTS user_preferences_sync_revision_insert AFTER INSERT ON user_preferences BEGIN INSERT INTO owner_sync_revisions(owner_id,revision) VALUES(NEW.owner_id,1) ON CONFLICT(owner_id) DO UPDATE SET revision=revision+1; END",
     ),
     binding.prepare(
@@ -193,9 +208,25 @@ async function ensureLedgerSyncRevisions(binding: ReturnType<typeof getDbBinding
   await binding.batch(statements);
 }
 
-export async function ensureDb() {
-  const binding = getDbBinding();
-  if (ensuredDbBinding === binding) return;
+async function initializeDb(binding: ReturnType<typeof getDbBinding>) {
+  if (ensuredDbBindings.has(binding)) return;
+  // Inspect before any DDL: an unrecognized database must never reach the
+  // legacy initialization branch below, which drops existing tables.
+  const existingTables = await binding.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'",
+  ).all<{ name: string }>();
+  const names = existingTables.results.map((row) => row.name);
+  if (names.includes('app_meta')) {
+    const existingVersion = await binding
+      .prepare("SELECT value FROM app_meta WHERE key='schema_version'")
+      .first<{ value: string }>();
+    const value = existingVersion?.value;
+    if (!value || !/^(?:[4-9]|[1-3][0-9]|4[0-2])$/.test(value)) {
+      throw new Error('Unsupported or missing database schema version; database left unchanged');
+    }
+  } else if (names.length > 0) {
+    throw new Error('Existing unversioned database; initialization refused');
+  }
   await binding
     .prepare(
       "CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -320,7 +351,7 @@ export async function ensureDb() {
   if (version?.value === SCHEMA_VERSION) {
     await ensureTransactionRevisions(binding);
     await ensureLedgerSyncRevisions(binding);
-    ensuredDbBinding = binding;
+    ensuredDbBindings.add(binding);
     return;
   }
   if (version?.value === "41") {
@@ -331,7 +362,7 @@ export async function ensureDb() {
       ),
       binding.prepare("UPDATE app_meta SET value='42' WHERE key='schema_version'"),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "40") {
     await runIdempotentAlter(
@@ -351,7 +382,7 @@ export async function ensureDb() {
       "ALTER TABLE transactions ADD COLUMN recognition_corrections_json TEXT",
     );
     await binding.prepare("UPDATE app_meta SET value='41' WHERE key='schema_version'").run();
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "39") {
     await runMigrationBatch(binding, [
@@ -361,7 +392,7 @@ export async function ensureDb() {
       binding.prepare("CREATE TRIGGER recurring_tasks_touch_updated AFTER UPDATE ON recurring_tasks WHEN NEW.updated_at=OLD.updated_at BEGIN UPDATE recurring_tasks SET updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=NEW.id; END"),
       binding.prepare("UPDATE app_meta SET value='40' WHERE key='schema_version'"),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "38") {
     await runIdempotentAlter(
@@ -369,7 +400,7 @@ export async function ensureDb() {
       "ALTER TABLE subscriptions ADD COLUMN is_paused INTEGER NOT NULL DEFAULT 0",
     );
     await binding.prepare("UPDATE app_meta SET value='39' WHERE key='schema_version'").run();
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "37") {
     await runMigrationBatch(binding, [
@@ -378,7 +409,7 @@ export async function ensureDb() {
       ),
       binding.prepare("UPDATE app_meta SET value='38' WHERE key='schema_version'"),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "35") {
     await runMigrationBatch(binding, [
@@ -392,7 +423,7 @@ export async function ensureDb() {
       binding.prepare("CREATE TRIGGER IF NOT EXISTS transactions_active_account_update BEFORE UPDATE OF account_id ON transactions WHEN COALESCE((SELECT value FROM app_meta WHERE key='restore_mode'),'0')!='1' AND NEW.account_id!=OLD.account_id AND COALESCE((SELECT is_active FROM accounts WHERE id=NEW.account_id AND ledger_id=NEW.ledger_id),0)!=1 BEGIN SELECT RAISE(ABORT,'账户已停用，不能转入流水'); END"),
       binding.prepare("UPDATE app_meta SET value='36' WHERE key='schema_version'"),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "36") {
     await runMigrationBatch(binding, [
@@ -406,7 +437,7 @@ export async function ensureDb() {
       binding.prepare(ACCOUNT_TRANSFERS_REVERSE_DELETE_TRIGGER_SQL),
       binding.prepare("UPDATE app_meta SET value='37' WHERE key='schema_version'"),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "34") {
     await runMigrationBatch(binding, [
@@ -416,7 +447,7 @@ export async function ensureDb() {
       binding.prepare("CREATE INDEX IF NOT EXISTS income_categories_parent_idx ON income_categories(ledger_id,parent_id,sort_order,id)"),
       binding.prepare("UPDATE app_meta SET value='35' WHERE key='schema_version'"),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "33") {
     await runMigrationBatch(binding, [
@@ -425,13 +456,13 @@ export async function ensureDb() {
       ),
       binding.prepare("UPDATE app_meta SET value='34' WHERE key='schema_version'"),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "31") {
     await runIdempotentAlter(binding, "ALTER TABLE import_batches ADD COLUMN undo_started_at TEXT");
     await runIdempotentAlter(binding, "ALTER TABLE import_batches ADD COLUMN undo_lock_id TEXT");
     await binding.prepare("UPDATE app_meta SET value='32' WHERE key='schema_version'").run();
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "32") {
     await runMigrationBatch(binding, [
@@ -443,14 +474,14 @@ export async function ensureDb() {
       binding.prepare("CREATE INDEX IF NOT EXISTS transactions_ledger_tags_idx ON transactions(ledger_id,tags_json)"),
       binding.prepare("UPDATE app_meta SET value='33' WHERE key='schema_version'"),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "30") {
     await runIdempotentAlter(binding, "ALTER TABLE digital_assets ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''");
     await binding.prepare("UPDATE digital_assets SET updated_at=created_at WHERE updated_at=''").run();
     await binding.prepare("CREATE INDEX IF NOT EXISTS digital_assets_ledger_updated_idx ON digital_assets(ledger_id,updated_at,id)").run();
     await binding.prepare("UPDATE app_meta SET value='31' WHERE key='schema_version'").run();
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "29") {
     await runMigrationBatch(binding, [
@@ -495,7 +526,7 @@ export async function ensureDb() {
       ),
       binding.prepare("UPDATE app_meta SET value='30' WHERE key='schema_version'"),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "28") {
     await runMigrationBatch(binding, [
@@ -513,7 +544,7 @@ export async function ensureDb() {
       ),
       binding.prepare("UPDATE app_meta SET value='29' WHERE key='schema_version'"),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "26") {
     await runMigrationBatch(binding, [
@@ -533,7 +564,7 @@ export async function ensureDb() {
         "UPDATE app_meta SET value='27' WHERE key='schema_version'",
       ),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "27") {
     await runMigrationBatch(binding, [
@@ -545,7 +576,7 @@ export async function ensureDb() {
       ),
       binding.prepare("UPDATE app_meta SET value='28' WHERE key='schema_version'"),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "25") {
     await runMigrationBatch(binding, [
@@ -554,7 +585,7 @@ export async function ensureDb() {
         "UPDATE app_meta SET value='26' WHERE key='schema_version'",
       ),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "24") {
     await runMigrationBatch(binding, [
@@ -575,7 +606,7 @@ export async function ensureDb() {
         "UPDATE app_meta SET value='25' WHERE key='schema_version'",
       ),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "23") {
     await runMigrationBatch(binding, [
@@ -601,7 +632,7 @@ export async function ensureDb() {
         "UPDATE app_meta SET value='24' WHERE key='schema_version'",
       ),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "22") {
     await runMigrationBatch(binding, [
@@ -618,7 +649,7 @@ export async function ensureDb() {
         "UPDATE app_meta SET value='23' WHERE key='schema_version'",
       ),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "21") {
     await runMigrationBatch(binding, [
@@ -635,7 +666,7 @@ export async function ensureDb() {
         "UPDATE app_meta SET value='22' WHERE key='schema_version'",
       ),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "20") {
     const transactionColumns: { results: Array<{ name: string }> } = await binding
@@ -654,7 +685,7 @@ export async function ensureDb() {
       binding.prepare("UPDATE app_meta SET value='21' WHERE key='schema_version'"),
     );
     await binding.batch(repairs);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "19") {
     await runMigrationBatch(binding, [
@@ -664,7 +695,7 @@ export async function ensureDb() {
       binding.prepare("CREATE TRIGGER sync_tombstones_assign_owner AFTER INSERT ON sync_tombstones WHEN NEW.owner_id IS NULL BEGIN UPDATE sync_tombstones SET owner_id=(SELECT owner_id FROM ledgers WHERE id=NEW.ledger_id) WHERE entity_type=NEW.entity_type AND entity_uuid=NEW.entity_uuid; END"),
       binding.prepare("UPDATE app_meta SET value='20' WHERE key='schema_version'"),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "18") {
     await runMigrationBatch(binding, [
@@ -718,7 +749,7 @@ export async function ensureDb() {
       binding.prepare("INSERT OR IGNORE INTO app_meta(key,value) VALUES('installation_id',lower(hex(randomblob(16))))"),
       binding.prepare("UPDATE app_meta SET value='19' WHERE key='schema_version'"),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "17") {
     const oldTableExists = await tableExists(binding, "subscriptions_v17");
@@ -743,7 +774,7 @@ export async function ensureDb() {
       .prepare("UPDATE app_meta SET value=? WHERE key='schema_version'")
       .bind("18")
       .run();
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "16") {
     await binding.batch([
@@ -781,7 +812,7 @@ export async function ensureDb() {
         "UPDATE app_meta SET value='17' WHERE key='schema_version'",
       ),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "15") {
     await binding.batch([
@@ -824,7 +855,7 @@ export async function ensureDb() {
         "UPDATE app_meta SET value='16' WHERE key='schema_version'",
       ),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "14") {
     await binding.batch([
@@ -838,7 +869,7 @@ export async function ensureDb() {
         "UPDATE app_meta SET value='15' WHERE key='schema_version'",
       ),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "13") {
     await binding.batch([
@@ -874,7 +905,7 @@ export async function ensureDb() {
         "UPDATE app_meta SET value='14' WHERE key='schema_version'",
       ),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "12") {
     await binding.batch([
@@ -888,7 +919,7 @@ export async function ensureDb() {
         "UPDATE app_meta SET value='13' WHERE key='schema_version'",
       ),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
   if (version?.value === "11") {
     await binding.batch([
@@ -912,7 +943,7 @@ export async function ensureDb() {
         "UPDATE app_meta SET value='12' WHERE key='schema_version'",
       ),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
 
   if (version?.value === "10") {
@@ -930,7 +961,7 @@ export async function ensureDb() {
         "UPDATE app_meta SET value='11' WHERE key='schema_version'",
       ),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
 
   if (version?.value === "9") {
@@ -960,7 +991,7 @@ export async function ensureDb() {
         "UPDATE app_meta SET value='10' WHERE key='schema_version'",
       ),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
 
   if (version?.value === "8") {
@@ -985,7 +1016,7 @@ export async function ensureDb() {
         .prepare("UPDATE app_meta SET value=? WHERE key='schema_version'")
         .bind("9"),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
 
   if (version?.value === "7") {
@@ -1000,7 +1031,7 @@ export async function ensureDb() {
         .prepare("UPDATE app_meta SET value=? WHERE key='schema_version'")
         .bind("8"),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
 
   if (version?.value === "6") {
@@ -1037,7 +1068,7 @@ export async function ensureDb() {
         .prepare("UPDATE app_meta SET value=? WHERE key='schema_version'")
         .bind("7"),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
 
   if (version?.value === "5") {
@@ -1055,7 +1086,7 @@ export async function ensureDb() {
         .prepare("UPDATE app_meta SET value=? WHERE key='schema_version'")
         .bind("6"),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
 
   if (version?.value === "4") {
@@ -1093,7 +1124,7 @@ export async function ensureDb() {
         .prepare("UPDATE app_meta SET value=? WHERE key='schema_version'")
         .bind("5"),
     ]);
-    return ensureDb();
+    return initializeDb(binding);
   }
 
   await binding.batch([
@@ -1138,7 +1169,23 @@ export async function ensureDb() {
       .prepare("INSERT OR REPLACE INTO app_meta VALUES ('schema_version',?)")
       .bind("6"),
   ]);
-  return ensureDb();
+  return initializeDb(binding);
+}
+
+
+export async function ensureDb() {
+  const binding = getDbBinding();
+  if (ensuredDbBindings.has(binding)) return;
+  let pending = ensureDbInFlight.get(binding);
+  if (!pending) {
+    pending = initializeDb(binding);
+    ensureDbInFlight.set(binding, pending);
+  }
+  try {
+    await pending;
+  } finally {
+    if (ensureDbInFlight.get(binding) === pending) ensureDbInFlight.delete(binding);
+  }
 }
 
 export async function processDueSubscriptions(ledgerId?: number) {

@@ -3,7 +3,6 @@ import fs from "node:fs";
 import test from "node:test";
 
 for (const [label, file] of [
-  ["WebDAV 备份", "../app/api/webdav-sync/route.ts"],
   ["离线同步", "../app/api/offline-sync/route.ts"],
 ]) {
   test(`${label}响应使用私有不可缓存边界`, () => {

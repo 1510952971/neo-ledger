@@ -19,7 +19,7 @@ services:
     env_file:
       - ${NEO_NAS_PROJECT_DIR:?set NEO_NAS_PROJECT_DIR}/.neo-ledger-backup.env
     volumes:
-      - ${NEO_NAS_PROJECT_DIR:?set NEO_NAS_PROJECT_DIR}/data:/source:ro
+      - ${NEO_NAS_PROJECT_DIR:?set NEO_NAS_PROJECT_DIR}/data:/app/.wrangler:ro
       - ${NEO_NAS_PROJECT_DIR:?set NEO_NAS_PROJECT_DIR}/backup/nas-to-oci:/backup:rw
     networks:
       - default

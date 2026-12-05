@@ -1,7 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
-import { networkInterfaces } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { sqliteRestoreArgs } from "./sqlite-commands.mjs";
@@ -13,20 +12,11 @@ const appPort = Number(process.env.PORT || "3000");
 const defaultHealthUrl = "http://127.0.0.1:3000/api/app-update/health";
 const statePath = path.join(root, ".neo-update-state.json");
 const token = process.env.NEO_UPDATER_TOKEN || randomBytes(32).toString("hex");
-function detectLanOrigin() {
-  const port = process.env.PORT || "3000";
-  for (const entries of Object.values(networkInterfaces()))
-    for (const entry of entries || [])
-      if (entry.family === "IPv4" && !entry.internal && /^(10|172\.(1[6-9]|2\d|3[0-1])|192\.168)\./.test(entry.address))
-        return `http://${entry.address}:${port}`;
-  return "";
-}
 const childEnv = {
   ...process.env,
   NEO_UPDATER_TOKEN: token,
   NEO_GITHUB_REPOSITORY:
     process.env.NEO_GITHUB_REPOSITORY || "1510952971/neo-ledger",
-  LAN_ORIGIN: process.env.LAN_ORIGIN || detectLanOrigin(),
 };
 let appProcess = null;
 let updaterProcess = null;

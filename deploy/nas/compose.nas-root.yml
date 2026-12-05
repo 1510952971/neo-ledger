@@ -1,0 +1,49 @@
+services:
+  neo-ledger:
+    env_file:
+      - path: .neo-ledger-mail.env
+        required: false
+    image: neo-ledger-nas-node:${NEO_LEDGER_RELEASE:-node-20261203}
+    build:
+      context: ./neo-ledger-node-source
+      dockerfile: deploy/nas/Dockerfile.node
+    container_name: neo-ledger-nas
+    init: true
+    restart: unless-stopped
+    ports:
+      - "3001:3000"
+    environment:
+      TZ: Asia/Shanghai
+      DEPLOYMENT_MODE: self_hosted
+      MAIL_FROM: "Neo Ledger <noreply@mail.985251.xyz>"
+      NEO_ALLOWED_HOSTS: "${NEO_ALLOWED_HOSTS:-ledger-nas.985251.xyz}"
+      NEO_HSTS: "${NEO_HSTS:-true}"
+      AUTH_PUBLIC_ORIGIN: "${AUTH_PUBLIC_ORIGIN:-https://ledger-nas.985251.xyz}"
+      NEO_PRIMARY_ORIGIN: "${NEO_PRIMARY_ORIGIN:-https://ledger-nas.985251.xyz}"
+      NEO_TRUSTED_AUTH_HEADERS: "${NEO_TRUSTED_AUTH_HEADERS:-false}"
+      NEO_TRUSTED_AUTH_SECRET: "${NEO_TRUSTED_AUTH_SECRET:-}"
+      NEO_TRUSTED_AUTH_AUDIENCE: "${NEO_TRUSTED_AUTH_AUDIENCE:-neo-ledger-nas}"
+      NEO_TRUSTED_PROXY_IPS: "${NEO_TRUSTED_PROXY_IPS:-}"
+      SYNC_TOKEN: "${SYNC_TOKEN:-}"
+      SYNC_OWNER_ID: "${SYNC_OWNER_ID:-nas-primary}"
+      OLLAMA_URL: "${OLLAMA_URL:-}"
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-llama3.1:8b}"
+      NEO_AI_EXTERNAL_DISABLED: "${NEO_AI_EXTERNAL_DISABLED:-true}"
+      WECHAT_APP_ID: "${WECHAT_APP_ID:-}"
+      WECHAT_APP_SECRET: "${WECHAT_APP_SECRET:-}"
+      ALIPAY_APP_ID: "${ALIPAY_APP_ID:-}"
+      ALIPAY_PRIVATE_KEY: "${ALIPAY_PRIVATE_KEY:-}"
+      ALIPAY_PUBLIC_KEY: "${ALIPAY_PUBLIC_KEY:-}"
+      NEO_NAS_BACKUP_TOKEN: "${NEO_NAS_BACKUP_TOKEN:-}"
+      NEO_GITHUB_REPOSITORY: "${NEO_GITHUB_REPOSITORY:-1510952971/neo-ledger}"
+      NEO_DB_PATH: /app/.wrangler/state/v3/d1/miniflare-D1DatabaseObject/faaf2b0445ab934c3aac48ddf0cdfade8f9bac050be98993748742cdd2cb05fb.sqlite
+      NEO_DB_ALLOW_INIT: ${NEO_DB_ALLOW_INIT:-0}
+    volumes:
+      - ./data:/app/.wrangler
+      - ./backup:/app/backup
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

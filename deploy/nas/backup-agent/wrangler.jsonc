@@ -1,0 +1,11 @@
+{
+  "name": "neo-ledger-production",
+  "compatibility_date": "2026-08-10",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "neo-ledger-production",
+      "database_id": "f8da72f5-6bc6-49d5-a1c6-c0cb442d8419"
+    }
+  ]
+}

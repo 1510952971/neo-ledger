@@ -21,12 +21,15 @@ import {
 import os from "node:os";
 import path from "node:path";
 
+process.umask(0o077);
+
 const MAGIC = Buffer.from("NLBAK001", "ascii");
 const MAX_BYTES = 50 * 1024 * 1024;
 const MAX_LOCAL_SNAPSHOTS = 3;
 const SUPPORTED_SCHEMA_VERSION = 42;
 const backupRoot = "/backup";
 const sourceRoot = "/source";
+const relativeDatabasePath = "state/v3/d1/miniflare-D1DatabaseObject/faaf2b0445ab934c3aac48ddf0cdfade8f9bac050be98993748742cdd2cb05fb.sqlite";
 
 const env = (name) => String(process.env[name] ?? "").trim();
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
@@ -44,15 +47,6 @@ function requireConfig() {
   return { url: parsed.toString(), token, passphrase };
 }
 
-function listDatabases(root) {
-  const result = execFileSync(
-    "find",
-    [root, "-type", "f", "-name", "*.sqlite", "-print"],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-  );
-  return result.split("\n").filter(Boolean).sort();
-}
-
 function sqliteQuery(database, query) {
   return execFileSync("sqlite3", ["-readonly", database, query], {
     encoding: "utf8",
@@ -60,14 +54,13 @@ function sqliteQuery(database, query) {
   }).trim();
 }
 
-function isLedgerDatabase(database) {
+function sourceSignature(file) {
   try {
-    return sqliteQuery(
-      database,
-      "SELECT CASE WHEN EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_users') AND EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='ledgers') THEN 1 ELSE 0 END;",
-    ) === "1";
-  } catch {
-    return false;
+    const stat = statSync(file, { bigint: true });
+    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
   }
 }
 
@@ -104,21 +97,41 @@ function decryptArchive(envelope, passphrase) {
 }
 
 function createSnapshot() {
-  const candidates = listDatabases(sourceRoot).filter(isLedgerDatabase);
-  if (candidates.length !== 1)
-    throw new Error(`NAS 数据目录中应恰好有一个包含 Neo Ledger 账号和账本表的 SQLite 数据库，当前找到 ${candidates.length} 个；拒绝猜测目标`);
-  const source = candidates[0];
-  const relativeDatabasePath = path.relative(sourceRoot, source);
-  if (relativeDatabasePath.startsWith("..") || path.isAbsolute(relativeDatabasePath))
-    throw new Error("数据库路径超出 NAS 持久数据目录");
-
   const work = mkdtempSync(path.join(os.tmpdir(), "neo-ledger-backup-"));
   try {
     const snapshotPath = path.join(work, "database.sqlite");
-    execFileSync("sqlite3", ["-readonly", source, `.backup '${snapshotPath}'`], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const sourceDatabase = path.join(sourceRoot, relativeDatabasePath);
+    if (!existsSync(sourceDatabase) || !statSync(sourceDatabase).isFile() || statSync(sourceDatabase).size === 0)
+      throw new Error("NAS 只读数据挂载中未找到预期的 Neo Ledger D1 数据库；拒绝创建空库或猜测其他路径");
+    const sourceWal = `${sourceDatabase}-wal`;
+    const stagedDatabase = path.join(work, "source.sqlite");
+    const stagedWal = `${stagedDatabase}-wal`;
+    const databaseBefore = sourceSignature(sourceDatabase);
+    const walBefore = sourceSignature(sourceWal);
+    try {
+      // ZFS/FUSE allows a raw read/copy but may reject SQLite's open() on the
+      // mounted source. Stage the database and WAL on tmpfs, then use SQLite's
+      // online backup there. Metadata checks reject a copy raced by a writer.
+      copyFileSync(sourceDatabase, stagedDatabase);
+      if (walBefore !== null) copyFileSync(sourceWal, stagedWal);
+      const databaseAfter = sourceSignature(sourceDatabase);
+      const walAfter = sourceSignature(sourceWal);
+      if (databaseBefore === null || databaseBefore !== databaseAfter || walBefore !== walAfter)
+        throw new Error("NAS 数据库在复制期间发生变化；拒绝使用可能不一致的副本");
+      execFileSync("sqlite3", ["-readonly", stagedDatabase, `.backup '${snapshotPath}'`], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        maxBuffer: 1024 * 1024,
+      });
+    } catch (error) {
+      const detail = String(error?.stderr ?? error?.message ?? "SQLite 一致性快照失败")
+        .replaceAll("/app/.wrangler", "<NAS_DATA>")
+        .replaceAll("/tmp/neo-ledger-backup-", "<TEMP>/")
+        .replaceAll(/[\r\n]+/g, " ")
+        .slice(0, 180);
+      throw new Error(`SQLite 在线备份失败：${detail}`);
+    }
+    chmodSync(snapshotPath, 0o600);
     if (statSync(snapshotPath).size > MAX_BYTES)
       throw new Error("SQLite 数据库超过 50 MiB 快照上限；保留 NAS 数据且不覆盖 OCI 快照");
     const integrity = sqliteQuery(snapshotPath, "PRAGMA integrity_check;");
@@ -128,11 +141,15 @@ function createSnapshot() {
     const schemaVersion = sqliteQuery(snapshotPath, "SELECT value FROM app_meta WHERE key='schema_version';");
     if (!/^\d+$/.test(schemaVersion) || Number(schemaVersion) > SUPPORTED_SCHEMA_VERSION)
       throw new Error(`未知或高于当前程序的数据库 schema 版本 ${schemaVersion || "(空)"}；拒绝上传快照`);
-    if (!Number.isSafeInteger(userCount) || userCount < 1 || !Number.isSafeInteger(ledgerCount) || ledgerCount < 1)
-      throw new Error("快照中没有可确认的账号或账本；拒绝上传");
+    // A legacy/local NAS database can legitimately have ledgers before it has
+    // registered cloud identities. Preserve that data instead of blocking its
+    // only backup path; an empty ledger database is still not a useful backup.
+    if (!Number.isSafeInteger(userCount) || userCount < 0 || !Number.isSafeInteger(ledgerCount) || ledgerCount < 1)
+      throw new Error("快照中没有可确认的账本；拒绝上传");
 
     const manifest = {
       format: "neo-ledger-nas-snapshot-v1",
+      snapshotMethod: "sqlite-online-backup-read-only-source",
       createdAt: new Date().toISOString(),
       databasePath: relativeDatabasePath,
       databaseSha256: sha256(readFileSync(snapshotPath)),
@@ -231,8 +248,12 @@ async function prepareRestore() {
       throw new Error("OCI 快照 SQLite 完整性检查失败；未更改 NAS 数据");
     const users = Number(sqliteQuery(candidate, "SELECT COUNT(*) FROM app_users;"));
     const ledgers = Number(sqliteQuery(candidate, "SELECT COUNT(*) FROM ledgers;"));
-    if (users !== Number(manifest.userCount) || ledgers !== Number(manifest.ledgerCount) || users < 1 || ledgers < 1)
-      throw new Error("OCI 快照账号/账本数量与清单不一致；未更改 NAS 数据");
+    const manifestUserCount = Number(manifest.userCount);
+    const manifestLedgerCount = Number(manifest.ledgerCount);
+    if (!Number.isSafeInteger(manifestUserCount) || manifestUserCount < 0 ||
+        !Number.isSafeInteger(manifestLedgerCount) || manifestLedgerCount < 1 ||
+        users !== manifestUserCount || ledgers !== manifestLedgerCount || users < 0 || ledgers < 1)
+      throw new Error("OCI 快照用户/账本数量与清单不一致；未更改 NAS 数据");
     const destination = path.join(backupRoot, `restore-candidate-${new Date().toISOString().replaceAll(":", "-")}`);
     mkdirSync(destination, { recursive: true, mode: 0o700 });
     copyFileSync(candidate, path.join(destination, "database.sqlite"));

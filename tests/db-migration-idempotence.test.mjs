@@ -31,6 +31,24 @@ function runMigrationProcess(databasePath, source) {
   );
 }
 
+test("concurrent first requests share one schema initialization", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "neo-ledger-init-race-"));
+  const databasePath = path.join(directory, "fresh.sqlite");
+  try {
+    runMigrationProcess(databasePath, `
+      const db = await import(${JSON.stringify(dbModule)});
+      await Promise.all(Array.from({ length: 16 }, () => db.ensureDb()));
+      const version = await db.getDbBinding()
+        .prepare("SELECT value FROM app_meta WHERE key='schema_version'")
+        .first();
+      if (version?.value !== '42') process.exit(1);
+    `);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+  assert.ok(true, "parallel startup requests completed one schema initialization");
+});
+
 test("schema 18-42 migrations are safe to resume after partial DDL", () => {
   const directory = mkdtempSync(path.join(tmpdir(), "neo-ledger-migration-"));
   const databasePath = path.join(directory, "migration.sqlite");

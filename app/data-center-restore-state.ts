@@ -9,21 +9,6 @@ export type RestoreSnapshot = {
   chunkCount: number;
 };
 
-export type SyncConflictReport = {
-  conflictCount: number;
-  truncated: number;
-  conflicts: Array<{
-    table: string;
-    syncId: string;
-    localTimestamp: string;
-    remoteTimestamp: string;
-    winner: "local" | "remote";
-    local: Record<string, unknown>;
-    remote: Record<string, unknown>;
-    result: Record<string, unknown>;
-  }>;
-};
-
 export { restoreSnapshotUrl } from "./restore-actions.ts";
 
 export function normalizeRestoreSnapshots(value: unknown): RestoreSnapshot[] {
@@ -47,24 +32,10 @@ export function normalizeRestoreSnapshots(value: unknown): RestoreSnapshot[] {
   });
 }
 
-export function parseSavedMergeReport(value: string | null): SyncConflictReport | null {
-  if (!value) return null;
-  try {
-    const parsed = JSON.parse(value) as Partial<SyncConflictReport>;
-    if (!parsed || typeof parsed !== "object") return null;
-    if (!Number.isFinite(parsed.conflictCount) || !Number.isFinite(parsed.truncated)) return null;
-    if (!Array.isArray(parsed.conflicts)) return null;
-    return parsed as SyncConflictReport;
-  } catch {
-    return null;
-  }
-}
-
 type RestoreStateOptions = { active: boolean };
 
 export function useDataCenterRestoreState({ active }: RestoreStateOptions) {
   const [restoreSnapshots, setRestoreSnapshots] = useState<RestoreSnapshot[]>([]);
-  const [lastMergeReport, setLastMergeReport] = useState<SyncConflictReport | null>(null);
 
   useEffect(() => {
     if (!active) return;
@@ -77,13 +48,6 @@ export function useDataCenterRestoreState({ active }: RestoreStateOptions) {
       });
       frames.add(frame);
     };
-    let saved: SyncConflictReport | null = null;
-    try {
-      saved = parseSavedMergeReport(localStorage.getItem("neo-last-merge-report"));
-    } catch {
-      saved = null;
-    }
-    schedule(() => setLastMergeReport(saved));
     loadRestoreSnapshots({ signal: controller.signal })
       .then(({ response, data }) => {
         if (!response.ok) return [] as RestoreSnapshot[];
@@ -103,5 +67,5 @@ export function useDataCenterRestoreState({ active }: RestoreStateOptions) {
     };
   }, [active]);
 
-  return { restoreSnapshots, lastMergeReport, setLastMergeReport };
+  return { restoreSnapshots };
 }

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Script from "next/script";
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -35,8 +36,6 @@ import {
   paginateBills,
 } from "./bill-pagination.js";
 import { createClientId } from "./client-id.js";
-import { mergeSyncSnapshots } from "./sync-merge.js";
-import { decryptSyncPayload, encryptSyncPayload } from "./sync-crypto.js";
 import { ASSET_TYPE_OPTIONS } from "./asset-core.js";
 import { splitBalanceDelta } from "./split-core.js";
 import { AuthPanel, type ClientAuthUser } from "./auth-panel.tsx";
@@ -122,39 +121,23 @@ import {
   revokeQuickSyncToken as revokeQuickSyncTokenRequest,
   testQuickSyncConnection as testQuickSyncConnectionRequest,
 } from "./quick-sync-actions";
-import { useNearbySyncState } from "./nearby-sync-state";
-import {
-  deleteNearbyPackage,
-  downloadNearbyPackage as downloadNearbyPackageRequest,
-  uploadNearbyPackage as uploadNearbyPackageRequest,
-} from "./nearby-actions";
 import { useNotificationCenter } from "./notification-center-state";
-import { useTransactionLiveSync } from "./transaction-live-sync-state";
+import { useLedgerLiveSync } from "./ledger-live-sync-state";
 import { useForecastState } from "./forecast-state";
 import { useTransactionSummary } from "./transaction-summary-state";
 import { useLargeBillQuery } from "./large-bill-query-state";
 import { usePwaOfflineState } from "./pwa-offline-state";
-import { useBrowserSettingsState } from "./browser-settings-state";
 import { useTransactionEntryState } from "./transaction-entry-state";
 import { usePlanningState } from "./planning-state";
 import { buildLedgerAnalysis, buildPeriodReports } from "./ledger-analysis-core";
 import { buildFinancialInsights } from "./financial-insights-core";
 import { queryBills } from "./bill-query-core";
 import { useAiChatState } from "./ai-chat-state";
-import { useWebDavSyncState, type WebDavSyncMode } from "./webdav-sync-state";
-import {
-  downloadWebDavSnapshot,
-  uploadWebDavSnapshot,
-} from "./webdav-actions";
-import { runWebDavSyncWorkflow } from "./webdav-sync-workflow";
-import { useWebDavAutoSync } from "./webdav-auto-sync";
 import { useDataCenterLifecycle } from "./data-center-lifecycle";
 import { useConfirmDialogLifecycle } from "./confirm-dialog-lifecycle";
 import { useTransactionViewLifecycle } from "./transaction-view-lifecycle";
 import { useAuthNoticeLifecycle } from "./auth-notice-lifecycle";
 import { useAchievementBadgeLifecycle } from "./achievement-badge-lifecycle";
-import { runNearbyMergeWorkflow } from "./nearby-sync-workflow";
-import { createNearbyPackageWorkflow } from "./nearby-package-workflow";
 import { useAppShellState, type ThemeName } from "./app-shell-state";
 import { useLedgerRefresh } from "./ledger-refresh";
 import { useLedgerAccountActions } from "./ledger-account-actions";
@@ -174,8 +157,6 @@ import { useLedgerEntryActions } from "./ledger-entry-actions";
 import { createMember } from "./member-actions";
 import {
   fetchClientJson,
-  fetchClientText,
-  MAX_P2P_PACKAGE_RESPONSE_BYTES,
 } from "./client-api";
 import {
   restoreResultStorageKey,
@@ -184,16 +165,11 @@ import {
 import {
   useDataCenterRestoreState,
   type RestoreSnapshot,
-  type SyncConflictReport,
 } from "./data-center-restore-state";
-import {
-  restoreSnapshotData,
-} from "./restore-actions";
 import {
   runRestoreBackupWorkflow,
   runRestoreSnapshotWorkflow,
 } from "./restore-workflow";
-import { exportLedgerSnapshot } from "./snapshot-actions";
 
 type Mood = "悦己" | "刚需" | "冲动";
 type Category = string;
@@ -317,8 +293,6 @@ type ImportBatch = {
   completedAt: string | null;
   undoneAt: string | null;
 };
-const syncConflictLabel = (row: Record<string, unknown>) =>
-  String(row.title ?? row.name ?? row.status ?? row.note ?? row.syncId ?? "记录").slice(0, 80);
 type Installment = {
   id: number;
   ledgerId: number;
@@ -454,7 +428,6 @@ const formatCurrency = (amount: number, currency: Currency) =>
   }).format(amount);
 const toDate = (value: string) =>
   parseAppDate(value);
-const epochNow = () => Date.now();
 const toLocalDateTimeInput = (value: string) => {
   const date = toDate(value);
   if (Number.isNaN(date.getTime())) return "";
@@ -591,6 +564,10 @@ export function LedgerApp({
   updateBudget: (formData: FormData) => Promise<void>;
   parseImportText: (text: string, ledgerId: number) => Promise<ParsedEntry>;
 }) {
+  const [currentOrigin, setCurrentOrigin] = useState("");
+  useEffect(() => {
+    setCurrentOrigin(window.location.origin);
+  }, []);
   const shell = useAppShellState({ initialTheme, authUser });
   const {
     tab,
@@ -717,7 +694,7 @@ export function LedgerApp({
     resetSubscriptionCategoryDraft,
   } = subscriptionManager;
   const dataCenterRestore = useDataCenterRestoreState({ active: dataOpen });
-  const { restoreSnapshots, lastMergeReport, setLastMergeReport } = dataCenterRestore;
+  const { restoreSnapshots } = dataCenterRestore;
   const appUpdate = useAppUpdateControl();
   const nativeUpdate = useNativeUpdateControl();
   const { info: updateInfo, checking: updateChecking, applying: updateApplying, error: updateError } = appUpdate;
@@ -883,43 +860,6 @@ export function LedgerApp({
     setConsent: setAiExternalConsent,
     ask: askNeoAi,
   } = aiChat;
-  const webdavSync = useWebDavSyncState();
-  const {
-    status: syncStatus,
-    syncing,
-    mode: webdavSyncMode,
-    select: selectWebdavSyncMode,
-    setStatus: setSyncStatus,
-  } = webdavSync;
-  const p2pRoom = "neo-home";
-  const nearbySync = useNearbySyncState({ active: dataOpen, room: p2pRoom });
-  const {
-    pairingCode: nearbyPairingCode,
-    setPairingCode: setNearbyPairingCode,
-    receiveCode: nearbyReceiveCode,
-    setReceiveCode: setNearbyReceiveCode,
-    status: nearbyStatus,
-    setStatus: setNearbyStatus,
-    download: nearbyDownload,
-    setDownload: setNearbyDownload,
-    packages: nearbyLanPackages,
-    packageId: nearbyLanPackageId,
-    setPackageId: setNearbyLanPackageId,
-    uploading: nearbyLanUploading,
-    setUploading: setNearbyLanUploading,
-    accessUrl: nearbyAccessUrl,
-    refreshAddress: refreshNearbyAddress,
-    setNode: setP2pNode,
-    peers: nearbyPeers,
-  } = nearbySync;
-  const browserSettings = useBrowserSettingsState({ setP2pNode });
-  const {
-    browserStateReady,
-    webdavConfig,
-    setWebdavConfig,
-    webdavSession,
-    setWebdavSession,
-  } = browserSettings;
   const quickSync = useQuickSyncState();
   const {
     status: quickSyncStatus,
@@ -994,11 +934,17 @@ export function LedgerApp({
     reloadIncomeCategories,
     refreshLedger,
   } = ledgerRefresh;
-  useTransactionLiveSync({
+  useLedgerLiveSync({
     ledgerId: currentLedgerId,
     onChanged: () => {
       setBillDataRevision((value) => value + 1);
-      refreshRoute();
+      void refreshLedger([
+        reloadGoals,
+        reloadSubscriptions,
+        reloadDigitalAssets,
+        reloadCategories,
+        reloadIncomeCategories,
+      ]);
       void reloadPendingFlows();
     },
   });
@@ -1200,18 +1146,6 @@ export function LedgerApp({
 
   useTransactionViewLifecycle({ transactions, refresh: refreshTransactionView });
   useAuthNoticeLifecycle({ openAuth: () => openDialog(authRef, setAuthOpen) });
-  useWebDavAutoSync({
-    browserStateReady,
-    config: {
-      autoSync: webdavConfig.autoSync,
-      intervalMinutes: webdavConfig.intervalMinutes,
-      url: webdavConfig.url,
-      username: webdavConfig.username,
-      password: webdavSession.password,
-      secret: webdavSession.secret,
-    },
-    runSync: runWebDavSync,
-  });
   useDataCenterLifecycle({
     active: dataOpen,
     updateAvailable: Boolean(updateInfo),
@@ -1881,7 +1815,7 @@ export function LedgerApp({
         return;
       }
       quickSync.created(result, result.token, quickSyncLabel);
-      const origin = (nearbyAccessUrl || window.location.origin).replace(/\/+$/, "");
+    const origin = (currentOrigin || window.location.origin).replace(/\/+$/, "");
       const config = buildAndroidCompanionConfig({
         origin,
         token: result.token,
@@ -1951,7 +1885,7 @@ export function LedgerApp({
   }
   async function copyAndroidCompanionConfig() {
     if (!quickSyncToken) return;
-    const origin = (nearbyAccessUrl || window.location.origin).replace(/\/+$/, "");
+      const origin = (currentOrigin || window.location.origin).replace(/\/+$/, "");
     const config = buildAndroidCompanionConfig({
       origin,
       token: quickSyncToken,
@@ -2000,180 +1934,6 @@ export function LedgerApp({
         ? "快捷指令配置已复制，可用于“获取 URL 内容”。"
         : "通知转发配置已复制，可导入支持自定义 Webhook 的工具。",
     );
-  }
-  function makeNearbyCode() {
-    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    const bytes = crypto.getRandomValues(new Uint8Array(8));
-    return [...bytes].map((value) => alphabet[value % alphabet.length]).join("");
-  }
-  function downloadNearbyPackage() {
-    if (!nearbyDownload) return;
-    const link = document.createElement("a");
-    link.href = nearbyDownload.url;
-    link.download = nearbyDownload.name;
-    link.click();
-    setNearbyStatus("同步包已下载，请通过 AirDrop、微信或局域网发送给另一台设备。");
-  }
-  async function uploadNearbyPackage() {
-    if (!nearbyDownload || nearbyLanUploading) return;
-    setNearbyLanUploading(true);
-    setNearbyStatus("正在上传到本机局域网，手机稍后可直接获取…");
-    try {
-      const { text: payload } = await fetchClientText(
-        nearbyDownload.url,
-        {},
-        MAX_P2P_PACKAGE_RESPONSE_BYTES,
-      );
-      const { response, data } = await uploadNearbyPackageRequest({
-        room: p2pRoom,
-        payload,
-      });
-      const result = data ?? {};
-      if (!response.ok || !result.id) throw new Error(result.error || "上传失败");
-      setNearbyLanPackageId(result.id);
-      setNearbyStatus("已发送到局域网，接收设备可在下方直接获取。");
-    } catch (error) {
-      setNearbyStatus(error instanceof Error ? error.message : "上传局域网同步包失败");
-    } finally {
-      setNearbyLanUploading(false);
-    }
-  }
-  async function mergeNearbyPayload(payload: string, code: string, packageId = "") {
-    const result = await runNearbyMergeWorkflow({
-      payload,
-      pairingCode: code,
-      packageId,
-      room: p2pRoom,
-      decrypt: decryptSyncPayload,
-      exportSnapshot: exportLedgerSnapshot,
-      merge: mergeSyncSnapshots,
-      restore: (snapshot) => restoreSnapshotData({ snapshot }),
-      deletePackage: (room, id) => deleteNearbyPackage({ room, packageId: id }),
-    });
-    if (result.mergeReport) {
-      setLastMergeReport(result.mergeReport as SyncConflictReport);
-      localStorage.setItem("neo-last-merge-report", JSON.stringify(result.mergeReport));
-    }
-    setNearbyStatus(result.status);
-    window.setTimeout(() => window.location.reload(), 500);
-  }
-  async function createNearbyPackage() {
-    setNearbyStatus("正在整理并加密全部账本…");
-    try {
-      const result = await createNearbyPackageWorkflow({
-        exportSnapshot: exportLedgerSnapshot,
-        makePairingCode: makeNearbyCode,
-        encrypt: encryptSyncPayload,
-      });
-      const file = new File(
-        [result.payload],
-        result.fileName,
-        { type: "application/octet-stream" },
-      );
-      setNearbyPairingCode(result.pairingCode);
-      setNearbyDownload({
-        url: URL.createObjectURL(file),
-        name: file.name,
-      });
-      setNearbyStatus("同步包已准备好，请点击“通过局域网发送”。");
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        setNearbyStatus("已取消分享，同步包没有发送。");
-        return;
-      }
-      setNearbyStatus(error instanceof Error ? error.message : "生成同步包失败");
-    }
-  }
-  function receiveNearbyLanPackage(packageId: string) {
-    const code = nearbyReceiveCode.trim().toUpperCase();
-    if (!/^[A-Z2-9]{8}$/.test(code)) {
-      setNearbyStatus("请先输入发送设备显示的 8 位配对码。");
-      return;
-    }
-    setNearbyStatus("正在从局域网获取并合并同步包…");
-    startTransition(async () => {
-      try {
-        const { response, data } = await downloadNearbyPackageRequest({
-          room: p2pRoom,
-          packageId,
-        });
-        const result = data ?? {};
-        if (!response.ok || !result.payload)
-          throw new Error(result.error || "同步包已过期");
-        await mergeNearbyPayload(result.payload, code, packageId);
-      } catch (error) {
-        setNearbyStatus(
-          error instanceof Error ? error.message : "局域网同步失败，请检查配对码",
-        );
-      }
-    });
-  }
-  async function runWebDavSync(
-    mode: string,
-    config: { url: string; username: string; password: string; secret: string },
-    silent = false,
-  ) {
-    const { url, username, password, secret } = config;
-    if (!url || !secret || secret.length < 8) {
-      if (!silent) notify("请填写 WebDAV 地址和至少 8 位本地同步密钥");
-      return;
-    }
-    const selectedMode: WebDavSyncMode =
-      mode === "upload" || mode === "download" ? mode : "smart";
-    if (!webdavSync.begin(selectedMode)) return;
-    try {
-      const credentials = { url, username, password };
-      const result = await runWebDavSyncWorkflow({
-        mode: selectedMode,
-        secret,
-        exportSnapshot: exportLedgerSnapshot,
-        encrypt: encryptSyncPayload,
-        decrypt: decryptSyncPayload,
-        merge: mergeSyncSnapshots,
-        upload: (payload) => uploadWebDavSnapshot({ credentials, payload }),
-        download: () => downloadWebDavSnapshot({ credentials }),
-        restore: (snapshot) => restoreSnapshotData({ snapshot }),
-      });
-      if (result.mergeReport) {
-        setLastMergeReport(result.mergeReport as SyncConflictReport);
-        localStorage.setItem("neo-last-merge-report", JSON.stringify(result.mergeReport));
-      }
-      setSyncStatus(result.status);
-      localStorage.setItem("neo-webdav-last-sync", String(epochNow()));
-      if (result.changedLocal) router.refresh();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "同步失败";
-      setSyncStatus(`同步失败：${message}`);
-      if (!silent) notify(message);
-    } finally {
-      webdavSync.finish();
-    }
-  }
-  function syncWebDav(formData: FormData) {
-    const mode = String(formData.get("mode"));
-    const selectedMode: WebDavSyncMode =
-      mode === "upload" || mode === "download" ? mode : "smart";
-    selectWebdavSyncMode(selectedMode);
-    const config = {
-      url: String(formData.get("url") || ""),
-      username: String(formData.get("username") || ""),
-      password: String(formData.get("password") || ""),
-      secret: String(formData.get("secret") || ""),
-    };
-    if (!config.url || !config.secret || config.secret.length < 8) {
-      setSyncStatus(
-        `已选择${selectedMode === "upload" ? "仅上传" : selectedMode === "download" ? "仅下载并覆盖本机" : "安全双向同步"}，请补全同步配置`,
-      );
-      notify("请填写 WebDAV 地址和至少 8 位本地同步密钥");
-      return;
-    }
-    localStorage.setItem("neo-webdav-config", JSON.stringify(webdavConfig));
-    try {
-      sessionStorage.setItem("neo-webdav-password", config.password);
-      sessionStorage.setItem("neo-webdav-secret", config.secret);
-      setWebdavSession({ password: config.password, secret: config.secret });
-    } catch {}
-    startTransition(() => void runWebDavSync(mode, config));
   }
   const openEntryDialog = useCallback(() => {
     resetSplit();
@@ -4433,43 +4193,9 @@ export function LedgerApp({
           onAssignAccount: assignBillAccount,
           onRemoveItem: (index) => setBillImportItems((rows) => rows.filter((_, rowIndex) => rowIndex !== index)),
         }}
-        nearby={{
-          accessUrl: nearbyAccessUrl,
-          pairingCode: nearbyPairingCode,
-          receiveCode: nearbyReceiveCode,
-          download: nearbyDownload,
-          packages: nearbyLanPackages,
-          packageId: nearbyLanPackageId,
-          uploading: nearbyLanUploading,
-          peers: nearbyPeers,
-          status: nearbyStatus,
-          onCopy: copyToClipboard,
-          onStatus: setNearbyStatus,
-          onRefreshAddress: refreshNearbyAddress,
-          onCreatePackage: createNearbyPackage,
-          onDownloadPackage: downloadNearbyPackage,
-          onUploadPackage: uploadNearbyPackage,
-          onReceiveCodeChange: (value) => setNearbyReceiveCode(value.toUpperCase().slice(0, 8)),
-          onReceivePackage: receiveNearbyLanPackage,
-        }}
-        webdav={{
-          config: webdavConfig,
-          session: webdavSession,
-          mode: webdavSyncMode,
-          syncing,
-          status: syncStatus,
-          onConfigChange: (patch) => setWebdavConfig((current) => ({ ...current, ...patch })),
-          onSessionChange: (patch) => setWebdavSession((current) => ({ ...current, ...patch })),
-          onPreset: () => setWebdavConfig((current) => ({ ...current, url: "https://dav.jianguoyun.com/dav/NeoLedger" })),
-          onSync: syncWebDav,
-        }}
-        conflictReport={{
-          report: lastMergeReport,
-          label: syncConflictLabel,
-          formatTimestamp,
-        }}
+        formatTimestamp={formatTimestamp}
         quickSync={{
-          accessUrl: nearbyAccessUrl,
+          accessUrl: currentOrigin,
           ledgerId: currentLedgerId,
           status: quickSyncStatus,
           token: quickSyncToken,
@@ -4484,8 +4210,8 @@ export function LedgerApp({
             setQuickSyncMessage("密钥已复制，请保存在可信设备中。");
           },
           onCopyAddress: () => {
-            if (!nearbyAccessUrl) return;
-            void copyToClipboard(nearbyAccessUrl);
+            if (!currentOrigin) return;
+            void copyToClipboard(currentOrigin);
             setQuickSyncMessage("手机连接地址已复制。");
           },
           onTest: testQuickSyncConnection,

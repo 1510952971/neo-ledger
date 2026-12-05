@@ -31,10 +31,12 @@ class MobileDiagnosticsSheet extends StatelessWidget {
             Text('隐私诊断', style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 10),
             const Text(
-              '诊断记录只保存在本次运行内存中，最多保留 20 条 API 失败摘要。复制内容仅包含应用版本、平台、接口类别、请求方法和 HTTP 状态码；不含账单、账号、网址、请求内容或令牌。复制后由你检查并自行决定是否发送。',
+              '诊断只保存在本次运行内存。最多保留 20 条 API 失败、慢请求和同步阶段摘要；只含版本、平台、接口类别、耗时和状态，不含账单、账号、网址、请求内容或令牌。复制后由你检查并自行决定是否发送。',
             ),
             const SizedBox(height: 10),
-            Text('当前暂存 ${diagnostics.length} 条 API 摘要'),
+            Text(
+              '当前暂存：失败 ${diagnostics.failureCount} 条 · 慢请求 ${diagnostics.slowRequestCount} 条 · 同步阶段 ${diagnostics.syncOperationCount} 条',
+            ),
             const SizedBox(height: 12),
             FilledButton.icon(
               onPressed: () async {

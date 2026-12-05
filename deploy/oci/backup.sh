@@ -7,6 +7,7 @@ STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 ARCHIVE="$BACKUP_DIR/neo-ledger-$STAMP.tar.gz"
 PARTIAL="$ARCHIVE.partial"
 LOCK_FILE="$BACKUP_DIR/.backup.lock"
+MAX_BACKUPS=3
 
 umask 077
 mkdir -p "$BACKUP_DIR" "$ROOT_DIR/data" "$ROOT_DIR/config" "$ROOT_DIR/secrets"
@@ -33,7 +34,12 @@ sudo sha256sum "$ARCHIVE" | sudo tee "$ARCHIVE.sha256" >/dev/null
 sudo sha256sum --check "$ARCHIVE.sha256"
 sudo chown opc:opc "$ARCHIVE" "$ARCHIVE.sha256"
 
-find "$BACKUP_DIR" -maxdepth 1 -type f -name 'neo-ledger-*.tar.gz' -mtime +30 -delete
-find "$BACKUP_DIR" -maxdepth 1 -type f -name 'neo-ledger-*.tar.gz.sha256' -mtime +30 -delete
+mapfile -t old_archives < <(
+  find "$BACKUP_DIR" -maxdepth 1 -type f -name 'neo-ledger-*.tar.gz' -printf '%T@ %p\n' \
+    | sort -rn | tail -n +$((MAX_BACKUPS + 1)) | cut -d' ' -f2-
+)
+for old_archive in "${old_archives[@]}"; do
+  rm -f -- "$old_archive" "$old_archive.sha256"
+done
 
 echo "Neo Ledger backup created: $ARCHIVE"
