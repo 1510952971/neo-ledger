@@ -2005,7 +2005,7 @@ class LedgerController extends ChangeNotifier {
     // The NAS runtime uses a local SQLite database. Firing every optional
     // screen request at once can queue dozens of reads behind it and cause
     // the core ledger refresh to time out on slower NAS hardware.
-    final requests = <Future<dynamic?> Function()>[
+    final requests = <Future<dynamic> Function()>[
       () => _optional(() => api.fetchAnalysis(ledgerId)),
       () => _optional(() => api.fetchBudgets(ledgerId)),
       () => _optional(() => api.fetchSubscriptions(ledgerId)),
@@ -2031,13 +2031,13 @@ class LedgerController extends ChangeNotifier {
       () => _optional(() => api.fetchAchievements(ledgerId)),
     ];
     const batchSize = 3;
-    final values = <dynamic?>[];
+    final values = <dynamic>[];
     for (var start = 0; start < requests.length; start += batchSize) {
       final end = (start + batchSize < requests.length)
           ? start + batchSize
           : requests.length;
       values.addAll(
-        await Future.wait<dynamic?>(
+        await Future.wait<dynamic>(
           requests.sublist(start, end).map((request) => request()),
         ),
       );
