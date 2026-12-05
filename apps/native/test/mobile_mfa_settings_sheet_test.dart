@@ -73,11 +73,8 @@ void main() {
     expect(tester.takeException(), isNull);
 
     await tester.enterText(find.byType(TextField), '123456');
-    await tester.scrollUntilVisible(
-      find.text('验证并开启'),
-      360,
-      scrollable: find.byType(Scrollable).first,
-    );
+    await tester.ensureVisible(find.text('验证并开启'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('验证并开启'));
     await tester.pumpAndSettle();
 
